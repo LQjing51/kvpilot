@@ -4,6 +4,7 @@
 #include <pybind11/stl.h>
 #include "mem_kernels.cuh"
 #include "ssd_loader.cuh"
+#include "ssd_prefetch.h"
 #include "mp_mem_kernels.cuh"
 #include "cachegen_kernels.cuh"
 #include "pos_kernels.cuh"
@@ -102,7 +103,14 @@ PYBIND11_MODULE(c_ops, m) {
       .def("set_writeback", &SsdLayerwiseLoader::set_writeback, py::arg("gen"),
            py::arg("writeback"), py::call_guard<py::gil_scoped_release>())
       .def("wait_writeback", &SsdLayerwiseLoader::wait_writeback,
-           py::arg("gen"), py::call_guard<py::gil_scoped_release>());
+           py::arg("gen"), py::call_guard<py::gil_scoped_release>())
+      .def("reading", &SsdLayerwiseLoader::reading,
+           py::call_guard<py::gil_scoped_release>());
+  py::class_<SsdPrefetchReader>(m, "SsdPrefetchReader")
+      .def(py::init<int64_t>(), py::arg("num_threads"))
+      .def("read", &SsdPrefetchReader::read, py::arg("paths"),
+           py::arg("file_idx"), py::arg("offsets"), py::arg("dsts"),
+           py::arg("size"), py::call_guard<py::gil_scoped_release>());
   m.def("single_layer_kv_transfer_sgl", &single_layer_kv_transfer_sgl,
         py::arg("lmc_key_value_cache"), py::arg("sgl_key_cache"),
         py::arg("sgl_value_cache"), py::arg("slot_mapping"),

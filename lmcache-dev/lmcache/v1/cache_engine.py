@@ -47,7 +47,12 @@ from lmcache.v1.config import LMCacheEngineConfig
 from lmcache.v1.event_manager import EventManager, EventStatus, EventType
 from lmcache.v1.gpu_connector.gpu_connectors import GPUConnectorInterface
 from lmcache.v1.gpu_connector.utils import assert_layerwise_gpu_connector
-from lmcache.v1 import kvpilot_cache_use, kvpilot_load_time, kvpilot_placement
+from lmcache.v1 import (
+    kvpilot_cache_use,
+    kvpilot_cachedattention,
+    kvpilot_load_time,
+    kvpilot_placement,
+)
 from lmcache.v1.memory_management import CuFileMemoryAllocator  # noqa: E501
 from lmcache.v1.memory_management import (  # noqa: E501
     MemoryAllocatorInterface,
@@ -97,6 +102,29 @@ class PrelookupPlan:
     key_strs: Optional[List[str]] = None
     location: Optional[str] = None
     wb: Any = None
+
+
+def _kvpilot_check_sources(
+    req_id: str, pre: PrelookupPlan, first: int, last: int
+) -> None:
+    """Every value of the chunks about to load has a source.
+
+    Under exclusive placement the lookup leaves address 0, no file, for the
+    chunks the HBM prefix covered: they have no copy below and are not loaded.
+    A load reaching them means HBM lost them after the lookup, which the
+    scheduler side looks again for (_kvx_lookup_hbm); a stale plan would copy
+    from a null address and take the worker down inside CUDA.
+    """
+    ptrs = pre.ptrs[:, first:last]
+    missing = ptrs == 0
+    if pre.file_idx is not None:
+        missing &= pre.file_idx[:, first:last] < 0
+    if bool(missing.any()):
+        chunk = first + int(missing.any(dim=0).nonzero()[0])
+        raise RuntimeError(
+            f"KVPilot: {req_id} loads chunks {first}..{last} but chunk {chunk} "
+            f"has no source (the lookup saw it in HBM)"
+        )
 
 
 # Type aliases for processed chunks
@@ -247,6 +275,13 @@ class LMCacheEngine:
         # without a DRAM / SSD copy (lookup gets the HBM length per request),
         # and an SSD hit is not written back to DRAM (that would be a copy).
         self._kvpilot_exclusive = kvpilot_placement.exclusive()
+        # KVPilot CachedAttention: the queued requests' SSD -> DRAM prefetch,
+        # which waits while the forward's SSD load reads.
+        self.kvpilot_prefetcher: Optional[kvpilot_cachedattention.SsdPrefetcher] = (
+            kvpilot_cachedattention.SsdPrefetcher(self)
+            if kvpilot_cachedattention.enabled()
+            else None
+        )
 
         InitializeUsageContext(config, metadata)
         self.stats_monitor = LMCStatsMonitor.GetOrCreate()
@@ -1200,6 +1235,10 @@ class LMCacheEngine:
             search_range = self.retrieve_locations
 
         res = 0
+        if pin and lookup_id is not None and self.kvpilot_prefetcher is not None:
+            # Being scheduled: its prefetch (if any) stops; what it read is in
+            # DRAM for the lookup below.
+            self.kvpilot_prefetcher.cancel(lookup_id)
         try:
             chunk_info_iterator = self.token_database.process_tokens(
                 tokens=tokens,
@@ -1439,6 +1478,8 @@ class LMCacheEngine:
         load. Their KV is copied out to DRAM first, every layer queued before
         the load starts; a layer's scatter waits for that layer's copy.
         """
+        if self.kvpilot_prefetcher is not None:
+            self.kvpilot_prefetcher.check()
         chunk_size = self.config.chunk_size
         n_tokens = len(tokens)
         skip = 0 if mask is None else int(mask.numel() - mask.long().sum().item())
@@ -1460,6 +1501,7 @@ class LMCacheEngine:
         sizes = [chunk_size] * (last - first)
         sizes[-1] = end - (last - 1) * chunk_size
         fidx = None if pre.file_idx is None else pre.file_idx[:, first:last]
+        _kvpilot_check_sources(req_id, pre, first, last)
         num_ssd = 0 if fidx is None else int((fidx >= 0).sum())
         # Tokens loaded from SSD (a chunk counts by the share of its layers on
         # SSD), and which client directories (pid<pid>) they come from: ours,
@@ -1552,6 +1594,179 @@ class LMCacheEngine:
         # DRAM views are fully consumed; drop GetReplicaList refcnt pins.
         self._kvpilot_unpin_plan(pre)
         yield ret_mask
+
+    def retrieve_layers_batch(
+        self, items: List[dict], kvcaches: List[torch.Tensor], sync: bool
+    ) -> Generator[Optional[torch.Tensor], None, None]:
+        """`retrieve_layer` for every request of a step that loads (the Strata
+        baseline batches requests): their prelookup plans' chunks joined into
+        one layerwise load, so each layer of every request is in before that
+        layer's attention, as one request's chunks are.
+
+        Args:
+            items: Per request: "req_id", "tokens", "mask", "slot_mapping"
+                (on the device), "slot_mapping_cpu", as retrieve_layer takes
+                them; "evict": the HBM blocks lent to its load (exclusive
+                unblocking, kvpilot_exclusive.Eviction) or None. All lent
+                blocks are copied out in one start_evict, each layer's scatter
+                after its copy, as for one request.
+            kvcaches: vLLM's paged KV.
+            sync: As retrieve_layer's.
+
+        Yields:
+            retrieve_layer's protocol: the hit count, None, then one step per
+            layer; last, the requests' ret masks joined.
+
+        Raises:
+            RuntimeError: A request has no prelookup plan.
+        """
+        assert self.gpu_connector is not None
+        if self.kvpilot_prefetcher is not None:
+            self.kvpilot_prefetcher.check()
+        chunk_size = self.config.chunk_size
+        n_layers = self.num_layers
+        parts: List[dict] = []
+        for it in items:
+            req_id, tokens, mask = it["req_id"], it["tokens"], it["mask"]
+            n_tokens = len(tokens)
+            required = int(mask.sum().item()) if mask is not None else n_tokens
+            mon = self.stats_monitor.on_retrieve_request(required)
+            pre = self.lookup_views.pop(req_id, None)
+            if pre is None:
+                raise RuntimeError(f"KVPilot strata: {req_id} has no prelookup plan")
+            skip = 0 if mask is None else int(mask.numel() - mask.long().sum().item())
+            first = skip // chunk_size
+            last = min(pre.ptrs.shape[1], -(-n_tokens // chunk_size))
+            ret_mask = torch.zeros(n_tokens, dtype=torch.bool, device="cpu")
+            part = {"req_id": req_id, "pre": pre, "ret": ret_mask, "mon": mon,
+                    "required": required, "n_tokens": n_tokens}
+            parts.append(part)
+            if last <= first:
+                if it.get("evict") is not None:
+                    raise RuntimeError(f"KVPilot: {req_id} lent HBM blocks to an empty load")
+                self._kvpilot_wb_discard(pre)
+                self._kvpilot_unpin_plan(pre)
+                part["pre"] = None
+                continue
+            start, end = first * chunk_size, min(last * chunk_size, n_tokens)
+            ret_mask[start:end] = True
+            sizes = [chunk_size] * (last - first)
+            sizes[-1] = end - (last - 1) * chunk_size
+            fidx = None if pre.file_idx is None else pre.file_idx[:, first:last]
+            _kvpilot_check_sources(req_id, pre, first, last)
+            num_ssd = 0 if fidx is None else int((fidx >= 0).sum())
+            ssd_tokens = 0
+            if num_ssd:
+                per_chunk = (fidx >= 0).sum(dim=0).tolist()
+                ssd_tokens = sum(n * t for n, t in zip(per_chunk, sizes, strict=True))
+                ssd_tokens //= n_layers
+            logger.info(
+                "KVPilot prelookup retrieve req=%s chunks=%d ssd_values=%d "
+                "(batched %d) ssd_tokens=%d tokens=%d",
+                req_id, last - first, num_ssd, len(items), ssd_tokens, end - start,
+            )
+            wb_table, wb_late = None, False
+            if num_ssd and pre.wb is not None:
+                if pre.wb.done():
+                    wb_table = self._kvpilot_wb_table(pre, req_id, first, last)
+                else:
+                    wb_late = True
+            if wb_table is None and not wb_late:
+                self._kvpilot_wb_discard(pre)
+            part.update(first=first, last=last, start=start, end=end, sizes=sizes,
+                        num_ssd=num_ssd, wb_table=wb_table, wb_late=wb_late,
+                        slots=it["slot_mapping"][start:end],
+                        slots_cpu=it["slot_mapping_cpu"][start:end])
+        live = [p for p in parts if p["pre"] is not None]
+        timing, step, num_ssd_all, total = None, None, 0, 0
+        t_start = time.perf_counter()
+        if live:
+            sizes_all = [s for p in live for s in p["sizes"]]
+            total = sum(p["end"] - p["start"] for p in live)
+            num_chunks = len(sizes_all)
+            slots = torch.cat([p["slots"] for p in live])
+            # Side pages (Qwen3.8) are found from the joined slots of whole
+            # blocks, as one request's.
+            slots_cpu = torch.cat([p["slots_cpu"] for p in live])
+            num_ssd_all = sum(p["num_ssd"] for p in live)
+            evicts = [it["evict"] for it in items if it.get("evict") is not None]
+            try:
+                evict_events = None
+                if evicts:
+                    evict_events, done = self.gpu_connector.start_evict(
+                        torch.cat([ev.slots for ev in evicts]),
+                        torch.cat([ev.ptrs for ev in evicts], dim=1).contiguous(),
+                        kvcaches=kvcaches,
+                    )
+                    for ev in evicts:
+                        ev.done = done
+                if num_ssd_all == 0:
+                    ptrs = torch.cat(
+                        [p["pre"].ptrs[:, p["first"]:p["last"]] for p in live], dim=1
+                    ).contiguous()
+                    timing = self.gpu_connector.start_layers(
+                        0, total, sizes_all, ptrs, n_layers, kvpilot_load_time.ENABLED,
+                        evict_events=evict_events,
+                        kvcaches=kvcaches, slot_mapping=slots, slot_mapping_cpu=slots_cpu,
+                    )
+                    step = self.gpu_connector.step_layer
+                else:
+                    paths: List[str] = []
+                    fidxs, offs, wbs = [], [], []
+                    for p in live:
+                        pre, a, b = p["pre"], p["first"], p["last"]
+                        if pre.file_idx is None:
+                            fidxs.append(torch.full((n_layers, b - a), -1, dtype=torch.int32))
+                            offs.append(pre.ptrs[:, a:b])
+                        else:
+                            f = pre.file_idx[:, a:b]
+                            fidxs.append(torch.where(f >= 0, f + len(paths), f).to(torch.int32))
+                            offs.append(torch.where(f >= 0, pre.ssd_off[:, a:b], pre.ptrs[:, a:b]))
+                            paths.extend(pre.paths)
+                        wbs.append(p["wb_table"] if p["wb_table"] is not None
+                                   else torch.zeros((n_layers, b - a), dtype=torch.int64))
+                    any_wb = any(p["wb_table"] is not None for p in live)
+                    timing = self.gpu_connector.start_layers_ssd(
+                        0, total, sizes_all, paths,
+                        torch.cat(fidxs, dim=1).contiguous(),
+                        torch.cat(offs, dim=1).contiguous(),
+                        kvpilot_load_time.ENABLED,
+                        writeback=torch.cat(wbs, dim=1).contiguous() if any_wb else None,
+                        evict_events=evict_events,
+                        kvcaches=kvcaches, slot_mapping=slots, slot_mapping_cpu=slots_cpu,
+                    )
+                    gen = self.gpu_connector.ssd_generation()
+                    col = 0
+                    for p in live:
+                        if p["wb_table"] is not None or p["wb_late"]:
+                            self._kvpilot_submit_writeback(
+                                p["req_id"], gen, p["pre"], p["first"], p["last"],
+                                p["wb_late"], col=col, total=num_chunks)
+                        col += p["last"] - p["first"]
+                    step = self.gpu_connector.step_layer_ssd
+            except BaseException:
+                for p in live:
+                    self._kvpilot_wb_discard(p["pre"])
+                    self._kvpilot_unpin_plan(p["pre"])
+                raise
+        start_ms = (time.perf_counter() - t_start) * 1e3
+        yield sum(torch.sum(p["ret"]) for p in parts)
+        yield None
+        for layer_id in range(n_layers):
+            if step is not None:
+                step(layer_id, sync)
+            if layer_id < n_layers - 1:
+                yield None
+        if timing is not None:
+            kvpilot_load_time.report(
+                "+".join(p["req_id"] for p in live), total, n_layers, timing,
+                ssd_values=num_ssd_all, start_ms=start_ms,
+            )
+        for p in parts:
+            self.stats_monitor.on_retrieve_finished(p["mon"], torch.sum(p["ret"]))
+            if p["pre"] is not None:
+                self._kvpilot_unpin_plan(p["pre"])
+        yield torch.cat([p["ret"] for p in parts])
 
     def _kvpilot_unpin_plan(self, plan: PrelookupPlan) -> None:
         """BatchUnpinMemoryReplicas for keys pinned at prelookup."""
@@ -1680,11 +1895,15 @@ class LMCacheEngine:
         self._kvpilot_wb_thread("finish").submit(drop)
 
     def _kvpilot_submit_writeback(self, req_id: str, gen: int, plan: PrelookupPlan,
-                                  first: int, last: int, late: bool) -> None:
+                                  first: int, last: int, late: bool, col: int = 0,
+                                  total: Optional[int] = None) -> None:
         """Once load `gen` has copied the values into their replicas, complete
         the puts of the values it wrote; revoke the rest (chunks HBM covered,
         reads that started before a late table arrived, or everything if the
-        load failed). On the finish thread; the forward never waits for it."""
+        load failed). On the finish thread; the forward never waits for it.
+        `col` / `total`: a batched load's column of this request's chunks and
+        its number of chunks (retrieve_layers_batch); a late table is armed at
+        that column."""
         fut, plan.wb = plan.wb, None
         backend = self._kvpilot_wb_backend(plan)
         t0 = time.perf_counter()
@@ -1695,7 +1914,14 @@ class LMCacheEngine:
             written = (chunks >= first) & (chunks < last)
             if late:
                 sub = table[:, first:last].contiguous()
-                armed = self.gpu_connector.set_ssd_writeback(gen, sub)
+                if total is None:
+                    armed = self.gpu_connector.set_ssd_writeback(gen, sub)
+                else:
+                    whole = torch.zeros((sub.shape[0], total), dtype=sub.dtype)
+                    whole[:, col:col + sub.shape[1]] = sub
+                    armed = self.gpu_connector.set_ssd_writeback(gen, whole)
+                    if tuple(armed.shape) == tuple(whole.shape):
+                        armed = armed[:, col:col + sub.shape[1]]
                 if tuple(armed.shape) == tuple(sub.shape):
                     rel = (chunks - first).clamp(0, max(last - first - 1, 0))
                     written &= armed[layers, rel].bool()

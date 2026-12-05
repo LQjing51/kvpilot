@@ -1,0 +1,495 @@
+loaded 1500 records from /root/kvpilot/paper-figure/Eval-EXP1-new/rpm/q38/60/exp1new_swe.jsonl
+info: url=http://localhost:8000/v1/completions vocab_size=248320 token_offset=100, token id range=[100, 248320)
+info: constraining generated text with guided_regex='[ -~]*'
+[transformers] You are using a model of type `qwen4_exp` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.
+[transformers] You are using a model of type `qwen4_exp` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.
+info: forced output on: 0 tool calls rendered as <function=NAME>, padded with token 220
+info: output length capped at 16 tokens
+[req] idx=0 ts=0ms in=1506 out=16 hashes=3
+[req] idx=1 ts=244ms in=640 out=16 hashes=2
+[ok ] idx=0 out=16/16 ttft=215.0ms tpot=12.41ms e2e=401.1ms chunks=16 sent=1795623343.522828
+[req] idx=2 ts=421ms in=29370 out=16 hashes=58
+[ok ] idx=1 out=16/16 ttft=142.4ms tpot=11.73ms e2e=318.3ms chunks=16 sent=1795623343.766396
+[req] idx=3 ts=3243ms in=28937 out=16 hashes=57
+[ok ] idx=2 out=16/16 ttft=2777.0ms tpot=53.03ms e2e=3572.4ms chunks=16 sent=1795623343.942882
+[req] idx=4 ts=6023ms in=1505 out=16 hashes=3
+[ok ] idx=3 out=16/16 ttft=2730.1ms tpot=16.08ms e2e=2971.3ms chunks=16 sent=1795623346.765220
+[req] idx=5 ts=6267ms in=1575 out=16 hashes=4
+[ok ] idx=4 out=16/16 ttft=228.6ms tpot=14.79ms e2e=450.4ms chunks=16 sent=1795623349.546114
+[req] idx=6 ts=6549ms in=613 out=16 hashes=2
+[ok ] idx=5 out=16/16 ttft=226.7ms tpot=11.89ms e2e=405.0ms chunks=16 sent=1795623349.788455
+[req] idx=7 ts=6726ms in=45194 out=16 hashes=88
+[ok ] idx=6 out=16/16 ttft=134.5ms tpot=11.71ms e2e=310.1ms chunks=16 sent=1795623350.071717
+[req] idx=8 ts=11127ms in=28762 out=16 hashes=57
+[ok ] idx=7 out=16/16 ttft=4250.3ms tpot=60.26ms e2e=5154.1ms chunks=16 sent=1795623350.248737
+[req] idx=9 ts=13877ms in=596 out=16 hashes=2
+[ok ] idx=8 out=16/16 ttft=2703.3ms tpot=12.08ms e2e=2884.5ms chunks=16 sent=1795623354.649875
+[req] idx=10 ts=14054ms in=1434 out=16 hashes=3
+[ok ] idx=9 out=16/16 ttft=132.3ms tpot=11.70ms e2e=307.8ms chunks=16 sent=1795623357.399401
+[req] idx=11 ts=14298ms in=1629 out=16 hashes=4
+[ok ] idx=10 out=16/16 ttft=197.6ms tpot=17.26ms e2e=456.5ms chunks=16 sent=1795623357.576870
+[req] idx=12 ts=14579ms in=32391 out=16 hashes=64
+[ok ] idx=11 out=16/16 ttft=233.1ms tpot=53.12ms e2e=1029.9ms chunks=16 sent=1795623357.820754
+[req] idx=13 ts=17692ms in=39817 out=16 hashes=78
+[ok ] idx=12 out=16/16 ttft=3034.2ms tpot=55.71ms e2e=3869.9ms chunks=16 sent=1795623358.101730
+[req] idx=14 ts=21527ms in=1328 out=16 hashes=3
+[ok ] idx=13 out=16/16 ttft=3732.6ms tpot=14.80ms e2e=3954.7ms chunks=16 sent=1795623361.214509
+[req] idx=15 ts=21771ms in=731 out=16 hashes=2
+[ok ] idx=14 out=16/16 ttft=204.9ms tpot=11.99ms e2e=384.8ms chunks=16 sent=1795623365.048753
+[req] idx=16 ts=21948ms in=1421 out=16 hashes=3
+[ok ] idx=15 out=16/16 ttft=137.9ms tpot=11.68ms e2e=313.0ms chunks=16 sent=1795623365.293682
+[req] idx=17 ts=22192ms in=45118 out=16 hashes=88
+[ok ] idx=16 out=16/16 ttft=198.3ms tpot=53.49ms e2e=1000.7ms chunks=16 sent=1795623365.470385
+[req] idx=18 ts=26578ms in=28705 out=16 hashes=57
+[ok ] idx=17 out=16/16 ttft=4235.6ms tpot=60.17ms e2e=5138.2ms chunks=16 sent=1795623365.714227
+[req] idx=19 ts=29323ms in=1509 out=16 hashes=3
+[ok ] idx=18 out=16/16 ttft=2696.5ms tpot=15.70ms e2e=2932.0ms chunks=16 sent=1795623370.100579
+[req] idx=20 ts=29567ms in=1658 out=16 hashes=4
+[req] idx=21 ts=29745ms in=1271 out=16 hashes=3
+[ok ] idx=19 out=16/16 ttft=591.7ms tpot=0.22ms e2e=595.0ms chunks=2 sent=1795623372.845091
+[req] idx=22 ts=29970ms in=29327 out=16 hashes=58
+[ok ] idx=20 out=16/16 ttft=379.0ms tpot=51.58ms e2e=1152.6ms chunks=16 sent=1795623373.089220
+[ok ] idx=21 out=16/16 ttft=188.2ms tpot=52.42ms e2e=974.5ms chunks=16 sent=1795623373.267561
+[req] idx=23 ts=32792ms in=28854 out=16 hashes=57
+[ok ] idx=22 out=16/16 ttft=2758.1ms tpot=54.20ms e2e=3571.0ms chunks=16 sent=1795623373.492358
+[req] idx=24 ts=35552ms in=4797 out=16 hashes=10
+[ok ] idx=23 out=16/16 ttft=2706.0ms tpot=23.82ms e2e=3063.2ms chunks=16 sent=1795623376.313911
+[req] idx=25 ts=36014ms in=1930 out=16 hashes=4
+[ok ] idx=24 out=16/16 ttft=422.4ms tpot=11.96ms e2e=601.8ms chunks=16 sent=1795623379.074585
+[req] idx=26 ts=36192ms in=837 out=16 hashes=2
+[ok ] idx=25 out=16/16 ttft=150.1ms tpot=11.97ms e2e=329.7ms chunks=16 sent=1795623379.536048
+[req] idx=27 ts=36369ms in=44221 out=16 hashes=86
+[ok ] idx=26 out=16/16 ttft=149.0ms tpot=11.68ms e2e=324.2ms chunks=16 sent=1795623379.714664
+[req] idx=28 ts=40669ms in=28815 out=16 hashes=57
+[ok ] idx=27 out=16/16 ttft=4145.1ms tpot=60.44ms e2e=5051.7ms chunks=16 sent=1795623379.891297
+[req] idx=29 ts=43429ms in=715 out=16 hashes=2
+[ok ] idx=28 out=16/16 ttft=2702.2ms tpot=11.92ms e2e=2881.0ms chunks=16 sent=1795623384.191704
+[req] idx=30 ts=43606ms in=2670 out=16 hashes=6
+[ok ] idx=29 out=16/16 ttft=136.1ms tpot=11.74ms e2e=312.2ms chunks=16 sent=1795623386.950722
+[req] idx=31 ts=43889ms in=1870 out=16 hashes=4
+[ok ] idx=30 out=16/16 ttft=234.6ms tpot=11.89ms e2e=412.9ms chunks=16 sent=1795623387.128739
+[req] idx=32 ts=44067ms in=38798 out=16 hashes=76
+[ok ] idx=31 out=16/16 ttft=143.6ms tpot=52.54ms e2e=931.7ms chunks=16 sent=1795623387.411443
+[req] idx=33 ts=47802ms in=28893 out=16 hashes=57
+[ok ] idx=32 out=16/16 ttft=3631.7ms tpot=57.06ms e2e=4487.6ms chunks=16 sent=1795623387.589140
+[req] idx=34 ts=50563ms in=1751 out=16 hashes=4
+[ok ] idx=33 out=16/16 ttft=2708.6ms tpot=12.00ms e2e=2888.6ms chunks=16 sent=1795623391.324937
+[req] idx=35 ts=50741ms in=899 out=16 hashes=2
+[ok ] idx=34 out=16/16 ttft=140.4ms tpot=12.05ms e2e=321.1ms chunks=16 sent=1795623394.085547
+[req] idx=36 ts=50918ms in=1577 out=16 hashes=4
+[ok ] idx=35 out=16/16 ttft=141.1ms tpot=11.96ms e2e=320.5ms chunks=16 sent=1795623394.263205
+[req] idx=37 ts=51095ms in=43532 out=16 hashes=85
+[ok ] idx=36 out=16/16 ttft=131.9ms tpot=53.42ms e2e=933.2ms chunks=16 sent=1795623394.439451
+[req] idx=38 ts=55355ms in=28773 out=16 hashes=57
+[ok ] idx=37 out=16/16 ttft=4099.4ms tpot=60.80ms e2e=5011.4ms chunks=16 sent=1795623394.617606
+[req] idx=39 ts=58105ms in=1630 out=16 hashes=4
+[ok ] idx=38 out=16/16 ttft=2696.8ms tpot=12.00ms e2e=2876.8ms chunks=16 sent=1795623398.876846
+[req] idx=40 ts=58283ms in=3293 out=16 hashes=7
+[ok ] idx=39 out=16/16 ttft=135.9ms tpot=16.96ms e2e=390.4ms chunks=16 sent=1795623401.627290
+[req] idx=41 ts=58602ms in=6339 out=16 hashes=13
+[ok ] idx=40 out=16/16 ttft=274.8ms tpot=35.00ms e2e=799.8ms chunks=16 sent=1795623401.805330
+[req] idx=42 ts=59181ms in=28948 out=16 hashes=57
+[ok ] idx=41 out=16/16 ttft=548.0ms tpot=51.85ms e2e=1325.7ms chunks=16 sent=1795623402.125094
+[req] idx=43 ts=61961ms in=28927 out=16 hashes=57
+[ok ] idx=42 out=16/16 ttft=2714.7ms tpot=54.31ms e2e=3529.4ms chunks=16 sent=1795623402.702724
+[req] idx=44 ts=64723ms in=5493 out=16 hashes=11
+[ok ] idx=43 out=16/16 ttft=2702.9ms tpot=12.37ms e2e=2888.4ms chunks=16 sent=1795623405.483075
+[req] idx=45 ts=64971ms in=1996 out=16 hashes=4
+[ok ] idx=44 out=16/16 ttft=213.8ms tpot=12.00ms e2e=393.8ms chunks=16 sent=1795623408.245332
+[req] idx=46 ts=65150ms in=1448 out=16 hashes=3
+[ok ] idx=45 out=16/16 ttft=156.4ms tpot=13.78ms e2e=363.1ms chunks=16 sent=1795623408.492534
+[req] idx=47 ts=65394ms in=45570 out=16 hashes=89
+[ok ] idx=46 out=16/16 ttft=201.9ms tpot=53.21ms e2e=1000.1ms chunks=16 sent=1795623408.671831
+[req] idx=48 ts=69858ms in=28766 out=16 hashes=57
+[ok ] idx=47 out=16/16 ttft=4289.4ms tpot=12.18ms e2e=4472.1ms chunks=16 sent=1795623408.917183
+[req] idx=49 ts=72608ms in=2324 out=16 hashes=5
+[ok ] idx=48 out=16/16 ttft=2693.0ms tpot=17.99ms e2e=2962.9ms chunks=16 sent=1795623413.380557
+[req] idx=50 ts=72944ms in=5707 out=16 hashes=12
+[ok ] idx=49 out=16/16 ttft=290.0ms tpot=23.14ms e2e=637.2ms chunks=16 sent=1795623416.130470
+[req] idx=51 ts=73408ms in=8109 out=16 hashes=16
+[ok ] idx=50 out=16/16 ttft=416.8ms tpot=40.89ms e2e=1030.2ms chunks=16 sent=1795623416.465685
+[req] idx=52 ts=74133ms in=30751 out=16 hashes=61
+[ok ] idx=51 out=16/16 ttft=698.2ms tpot=51.73ms e2e=1474.2ms chunks=16 sent=1795623416.930253
+[req] idx=53 ts=77071ms in=28849 out=16 hashes=57
+[ok ] idx=52 out=16/16 ttft=2864.6ms tpot=54.94ms e2e=3688.6ms chunks=16 sent=1795623417.655125
+[req] idx=54 ts=79831ms in=2181 out=16 hashes=5
+[ok ] idx=53 out=16/16 ttft=2700.3ms tpot=12.11ms e2e=2882.0ms chunks=16 sent=1795623420.594134
+[req] idx=55 ts=80058ms in=3532 out=16 hashes=7
+[ok ] idx=54 out=16/16 ttft=183.4ms tpot=22.93ms e2e=527.3ms chunks=16 sent=1795623423.353600
+[req] idx=56 ts=80480ms in=2990 out=16 hashes=6
+[ok ] idx=55 out=16/16 ttft=387.6ms tpot=17.45ms e2e=649.4ms chunks=16 sent=1795623423.580262
+[req] idx=57 ts=80763ms in=44086 out=16 hashes=86
+[ok ] idx=56 out=16/16 ttft=247.5ms tpot=52.56ms e2e=1035.9ms chunks=16 sent=1795623424.002336
+[req] idx=58 ts=85047ms in=29287 out=16 hashes=58
+[ok ] idx=57 out=16/16 ttft=4126.1ms tpot=60.60ms e2e=5035.1ms chunks=16 sent=1795623424.285374
+[req] idx=59 ts=87868ms in=4335 out=16 hashes=9
+[ok ] idx=58 out=16/16 ttft=2757.5ms tpot=24.36ms e2e=3122.9ms chunks=16 sent=1795623428.569135
+[req] idx=60 ts=88274ms in=4284 out=16 hashes=9
+[ok ] idx=59 out=16/16 ttft=370.7ms tpot=13.34ms e2e=570.8ms chunks=16 sent=1795623431.390135
+[req] idx=61 ts=88502ms in=6419 out=16 hashes=13
+[ok ] idx=60 out=16/16 ttft=184.8ms tpot=12.24ms e2e=368.3ms chunks=16 sent=1795623431.795271
+[req] idx=62 ts=88646ms in=29874 out=16 hashes=59
+[ok ] idx=61 out=16/16 ttft=99.4ms tpot=52.67ms e2e=889.5ms chunks=16 sent=1795623432.025238
+[req] idx=63 ts=91503ms in=29123 out=16 hashes=57
+[ok ] idx=62 out=16/16 ttft=2786.9ms tpot=54.70ms e2e=3607.4ms chunks=16 sent=1795623432.168162
+[req] idx=64 ts=94285ms in=5623 out=16 hashes=11
+[ok ] idx=63 out=16/16 ttft=2722.6ms tpot=12.20ms e2e=2905.6ms chunks=16 sent=1795623435.025506
+[req] idx=65 ts=94429ms in=7681 out=16 hashes=16
+[ok ] idx=64 out=16/16 ttft=121.7ms tpot=39.17ms e2e=709.2ms chunks=16 sent=1795623437.806723
+[req] idx=66 ts=95153ms in=1532 out=16 hashes=3
+[ok ] idx=65 out=16/16 ttft=653.2ms tpot=12.07ms e2e=834.2ms chunks=16 sent=1795623437.951275
+[req] idx=67 ts=95293ms in=46067 out=16 hashes=89
+[ok ] idx=66 out=16/16 ttft=108.4ms tpot=52.58ms e2e=897.1ms chunks=16 sent=1795623438.674600
+[req] idx=68 ts=99766ms in=29847 out=16 hashes=59
+[ok ] idx=67 out=16/16 ttft=4314.1ms tpot=60.56ms e2e=5222.5ms chunks=16 sent=1795623438.816764
+[req] idx=69 ts=102622ms in=2508 out=16 hashes=5
+[ok ] idx=68 out=16/16 ttft=2793.3ms tpot=12.13ms e2e=2975.3ms chunks=16 sent=1795623443.287866
+[req] idx=70 ts=102763ms in=5911 out=16 hashes=12
+[ok ] idx=69 out=16/16 ttft=116.7ms tpot=12.17ms e2e=299.2ms chunks=16 sent=1795623446.143779
+[req] idx=71 ts=102945ms in=8203 out=16 hashes=17
+[ok ] idx=70 out=16/16 ttft=155.6ms tpot=12.29ms e2e=340.0ms chunks=16 sent=1795623446.285011
+[req] idx=72 ts=103163ms in=53109 out=16 hashes=104
+[ok ] idx=71 out=16/16 ttft=177.1ms tpot=53.25ms e2e=975.9ms chunks=16 sent=1795623446.468101
+[ok ] idx=72 out=16/16 ttft=4997.2ms tpot=11.99ms e2e=5177.0ms chunks=16 sent=1795623446.684838
+[req] idx=73 ts=108390ms in=29297 out=16 hashes=58
+[req] idx=74 ts=111211ms in=3421 out=16 hashes=7
+[ok ] idx=73 out=16/16 ttft=2749.9ms tpot=12.90ms e2e=2943.4ms chunks=16 sent=1795623451.912631
+[req] idx=75 ts=111458ms in=4824 out=16 hashes=10
+[ok ] idx=74 out=16/16 ttft=208.1ms tpot=17.55ms e2e=471.3ms chunks=16 sent=1795623454.732713
+[req] idx=76 ts=111743ms in=5076 out=16 hashes=10
+[ok ] idx=75 out=16/16 ttft=244.3ms tpot=17.03ms e2e=499.8ms chunks=16 sent=1795623454.979901
+[req] idx=77 ts=112121ms in=46231 out=16 hashes=90
+[ok ] idx=76 out=16/16 ttft=342.8ms tpot=52.62ms e2e=1132.2ms chunks=16 sent=1795623455.265297
+[req] idx=78 ts=116626ms in=28793 out=16 hashes=57
+[ok ] idx=77 out=16/16 ttft=4326.8ms tpot=12.08ms e2e=4507.9ms chunks=16 sent=1795623455.642936
+[req] idx=79 ts=119376ms in=5083 out=16 hashes=10
+[ok ] idx=78 out=16/16 ttft=2697.3ms tpot=12.01ms e2e=2877.4ms chunks=16 sent=1795623460.148603
+[req] idx=80 ts=119557ms in=5416 out=16 hashes=11
+[ok ] idx=79 out=16/16 ttft=143.5ms tpot=14.65ms e2e=363.2ms chunks=16 sent=1795623462.897593
+[req] idx=81 ts=119806ms in=7006 out=16 hashes=14
+[ok ] idx=80 out=16/16 ttft=201.7ms tpot=11.88ms e2e=379.9ms chunks=16 sent=1795623463.079271
+[req] idx=82 ts=119989ms in=33282 out=16 hashes=66
+[ok ] idx=81 out=16/16 ttft=146.1ms tpot=52.36ms e2e=931.5ms chunks=16 sent=1795623463.327723
+[req] idx=83 ts=123197ms in=36014 out=16 hashes=71
+[ok ] idx=82 out=16/16 ttft=3107.6ms tpot=57.02ms e2e=3962.9ms chunks=16 sent=1795623463.511256
+[req] idx=84 ts=126667ms in=6002 out=16 hashes=12
+[ok ] idx=83 out=16/16 ttft=3372.6ms tpot=14.58ms e2e=3591.3ms chunks=16 sent=1795623466.719925
+[req] idx=85 ts=126849ms in=7748 out=16 hashes=16
+[ok ] idx=84 out=16/16 ttft=142.1ms tpot=12.23ms e2e=325.6ms chunks=16 sent=1795623470.189225
+[req] idx=86 ts=127032ms in=5772 out=16 hashes=12
+[ok ] idx=85 out=16/16 ttft=141.7ms tpot=29.01ms e2e=576.9ms chunks=16 sent=1795623470.370863
+[req] idx=87 ts=127581ms in=45625 out=16 hashes=89
+[ok ] idx=86 out=16/16 ttft=510.3ms tpot=52.84ms e2e=1302.9ms chunks=16 sent=1795623470.554532
+[ok ] idx=87 out=16/16 ttft=4284.3ms tpot=12.00ms e2e=4464.2ms chunks=16 sent=1795623471.103217
+[req] idx=88 ts=132046ms in=31357 out=16 hashes=62
+[req] idx=89 ts=135061ms in=3504 out=16 hashes=7
+[ok ] idx=88 out=16/16 ttft=2935.8ms tpot=13.46ms e2e=3137.7ms chunks=16 sent=1795623475.569059
+[req] idx=90 ts=135307ms in=6866 out=16 hashes=14
+[ok ] idx=89 out=16/16 ttft=210.9ms tpot=17.45ms e2e=472.6ms chunks=16 sent=1795623478.583092
+[req] idx=91 ts=135596ms in=8656 out=16 hashes=17
+[ok ] idx=90 out=16/16 ttft=248.0ms tpot=12.26ms e2e=431.9ms chunks=16 sent=1795623478.828478
+[req] idx=92 ts=135742ms in=32774 out=16 hashes=65
+[ok ] idx=91 out=16/16 ttft=127.5ms tpot=51.15ms e2e=894.7ms chunks=16 sent=1795623479.117903
+[req] idx=93 ts=138874ms in=31744 out=16 hashes=62
+[ok ] idx=92 out=16/16 ttft=3042.3ms tpot=55.96ms e2e=3881.8ms chunks=16 sent=1795623479.264963
+[req] idx=94 ts=141874ms in=3734 out=16 hashes=8
+[ok ] idx=93 out=16/16 ttft=2950.8ms tpot=12.12ms e2e=3132.6ms chunks=16 sent=1795623482.396610
+[req] idx=95 ts=142053ms in=5206 out=16 hashes=11
+[ok ] idx=94 out=16/16 ttft=143.0ms tpot=12.69ms e2e=333.3ms chunks=16 sent=1795623485.395700
+[req] idx=96 ts=142273ms in=5515 out=16 hashes=11
+[ok ] idx=95 out=16/16 ttft=173.7ms tpot=15.28ms e2e=402.9ms chunks=16 sent=1795623485.574795
+[req] idx=97 ts=142522ms in=46520 out=16 hashes=90
+[ok ] idx=96 out=16/16 ttft=207.9ms tpot=52.96ms e2e=1002.3ms chunks=16 sent=1795623485.795307
+[ok ] idx=97 out=16/16 ttft=4346.0ms tpot=12.05ms e2e=4526.8ms chunks=16 sent=1795623486.044665
+[req] idx=98 ts=147051ms in=28806 out=16 hashes=57
+[req] idx=99 ts=149811ms in=5280 out=16 hashes=11
+[ok ] idx=98 out=16/16 ttft=2690.0ms tpot=12.92ms e2e=2883.8ms chunks=16 sent=1795623490.573102
+[req] idx=100 ts=150040ms in=5753 out=16 hashes=12
+[ok ] idx=99 out=16/16 ttft=184.1ms tpot=12.04ms e2e=364.7ms chunks=16 sent=1795623493.333073
+[req] idx=101 ts=150221ms in=7087 out=16 hashes=14
+[ok ] idx=100 out=16/16 ttft=145.4ms tpot=12.06ms e2e=326.2ms chunks=16 sent=1795623493.562230
+[req] idx=102 ts=150405ms in=29368 out=16 hashes=58
+[ok ] idx=101 out=16/16 ttft=155.8ms tpot=51.65ms e2e=930.5ms chunks=16 sent=1795623493.742683
+[req] idx=103 ts=153227ms in=28700 out=16 hashes=57
+[ok ] idx=102 out=16/16 ttft=2753.5ms tpot=54.55ms e2e=3571.7ms chunks=16 sent=1795623493.927094
+[req] idx=104 ts=155972ms in=6369 out=16 hashes=13
+[ok ] idx=103 out=16/16 ttft=2682.9ms tpot=12.42ms e2e=2869.3ms chunks=16 sent=1795623496.750176
+[req] idx=105 ts=156203ms in=8281 out=16 hashes=17
+[ok ] idx=104 out=16/16 ttft=190.0ms tpot=13.23ms e2e=388.4ms chunks=16 sent=1795623499.494462
+[req] idx=106 ts=156426ms in=5951 out=16 hashes=12
+[ok ] idx=105 out=16/16 ttft=177.8ms tpot=11.86ms e2e=355.7ms chunks=16 sent=1795623499.725471
+[req] idx=107 ts=156608ms in=46385 out=16 hashes=90
+[ok ] idx=106 out=16/16 ttft=147.3ms tpot=52.65ms e2e=937.0ms chunks=16 sent=1795623499.948452
+[req] idx=108 ts=161134ms in=28740 out=16 hashes=57
+[ok ] idx=107 out=16/16 ttft=4346.7ms tpot=12.06ms e2e=4527.6ms chunks=16 sent=1795623500.130498
+[req] idx=109 ts=163884ms in=3648 out=16 hashes=8
+[ok ] idx=108 out=16/16 ttft=2688.4ms tpot=11.94ms e2e=2867.5ms chunks=16 sent=1795623504.656366
+[req] idx=110 ts=164063ms in=7724 out=16 hashes=16
+[ok ] idx=109 out=16/16 ttft=132.3ms tpot=17.79ms e2e=399.1ms chunks=16 sent=1795623507.406262
+[req] idx=111 ts=164352ms in=9109 out=16 hashes=18
+[ok ] idx=110 out=16/16 ttft=241.7ms tpot=11.86ms e2e=419.6ms chunks=16 sent=1795623507.584718
+[req] idx=112 ts=164537ms in=31135 out=16 hashes=61
+[ok ] idx=111 out=16/16 ttft=145.5ms tpot=52.55ms e2e=933.8ms chunks=16 sent=1795623507.874063
+[req] idx=113 ts=167512ms in=28709 out=16 hashes=57
+[ok ] idx=112 out=16/16 ttft=2898.8ms tpot=54.84ms e2e=3721.4ms chunks=16 sent=1795623508.059936
+[req] idx=114 ts=170257ms in=3790 out=16 hashes=8
+[ok ] idx=113 out=16/16 ttft=2678.1ms tpot=11.96ms e2e=2857.4ms chunks=16 sent=1795623511.035007
+[req] idx=115 ts=170437ms in=5338 out=16 hashes=11
+[req] idx=116 ts=170561ms in=5993 out=16 hashes=12
+[ok ] idx=114 out=16/16 ttft=129.8ms tpot=19.46ms e2e=421.7ms chunks=16 sent=1795623513.779493
+[ok ] idx=115 out=16/16 ttft=94.3ms tpot=12.19ms e2e=277.1ms chunks=16 sent=1795623513.959024
+[req] idx=117 ts=170743ms in=44126 out=16 hashes=86
+[ok ] idx=116 out=16/16 ttft=150.7ms tpot=52.21ms e2e=933.9ms chunks=16 sent=1795623514.083187
+[req] idx=118 ts=175032ms in=34975 out=16 hashes=69
+[ok ] idx=117 out=16/16 ttft=4123.5ms tpot=61.11ms e2e=5040.2ms chunks=16 sent=1795623514.264722
+[req] idx=119 ts=178403ms in=6859 out=16 hashes=14
+[ok ] idx=118 out=16/16 ttft=3272.1ms tpot=14.94ms e2e=3496.2ms chunks=16 sent=1795623518.554489
+[req] idx=120 ts=178691ms in=5869 out=16 hashes=12
+[ok ] idx=119 out=16/16 ttft=247.3ms tpot=12.05ms e2e=428.1ms chunks=16 sent=1795623521.925198
+[req] idx=121 ts=178873ms in=7642 out=16 hashes=15
+[ok ] idx=120 out=16/16 ttft=150.8ms tpot=15.26ms e2e=379.7ms chunks=16 sent=1795623522.212453
+[req] idx=122 ts=179124ms in=30058 out=16 hashes=59
+[ok ] idx=121 out=16/16 ttft=218.3ms tpot=52.10ms e2e=999.7ms chunks=16 sent=1795623522.394697
+[req] idx=123 ts=182002ms in=28843 out=16 hashes=57
+[ok ] idx=122 out=16/16 ttft=2809.6ms tpot=54.51ms e2e=3627.3ms chunks=16 sent=1795623522.646592
+[req] idx=124 ts=184762ms in=6723 out=16 hashes=14
+[ok ] idx=123 out=16/16 ttft=2698.4ms tpot=11.99ms e2e=2878.3ms chunks=16 sent=1795623525.524781
+[req] idx=125 ts=184944ms in=8372 out=16 hashes=17
+[req] idx=126 ts=185071ms in=6049 out=16 hashes=12
+[ok ] idx=124 out=16/16 ttft=133.4ms tpot=19.73ms e2e=429.2ms chunks=16 sent=1795623528.284651
+[ok ] idx=125 out=16/16 ttft=85.4ms tpot=12.12ms e2e=267.2ms chunks=16 sent=1795623528.465994
+[req] idx=127 ts=185253ms in=43846 out=16 hashes=85
+[ok ] idx=126 out=16/16 ttft=150.2ms tpot=52.34ms e2e=935.3ms chunks=16 sent=1795623528.593483
+[req] idx=128 ts=189518ms in=29440 out=16 hashes=58
+[ok ] idx=127 out=16/16 ttft=4112.1ms tpot=60.04ms e2e=5012.7ms chunks=16 sent=1795623528.775469
+[req] idx=129 ts=192341ms in=3709 out=16 hashes=8
+[ok ] idx=128 out=16/16 ttft=2759.2ms tpot=11.99ms e2e=2939.1ms chunks=16 sent=1795623533.039624
+[req] idx=130 ts=192521ms in=8113 out=16 hashes=16
+[ok ] idx=129 out=16/16 ttft=128.2ms tpot=11.97ms e2e=307.8ms chunks=16 sent=1795623535.863458
+[req] idx=131 ts=192705ms in=9496 out=16 hashes=19
+[ok ] idx=130 out=16/16 ttft=143.3ms tpot=15.22ms e2e=371.6ms chunks=16 sent=1795623536.042572
+[req] idx=132 ts=192958ms in=28715 out=16 hashes=57
+[ok ] idx=131 out=16/16 ttft=208.7ms tpot=52.96ms e2e=1003.2ms chunks=16 sent=1795623536.227146
+[req] idx=133 ts=195703ms in=28746 out=16 hashes=57
+[ok ] idx=132 out=16/16 ttft=2682.3ms tpot=54.06ms e2e=3493.3ms chunks=16 sent=1795623536.481219
+[req] idx=134 ts=198453ms in=4371 out=16 hashes=9
+[ok ] idx=133 out=16/16 ttft=2685.7ms tpot=12.48ms e2e=2872.9ms chunks=16 sent=1795623539.226290
+[req] idx=135 ts=198700ms in=6796 out=16 hashes=14
+[ok ] idx=134 out=16/16 ttft=206.3ms tpot=17.41ms e2e=467.4ms chunks=16 sent=1795623541.974565
+[req] idx=136 ts=198988ms in=6072 out=16 hashes=12
+[ok ] idx=135 out=16/16 ttft=240.8ms tpot=11.96ms e2e=420.3ms chunks=16 sent=1795623542.222106
+[req] idx=137 ts=199171ms in=44871 out=16 hashes=87
+[ok ] idx=136 out=16/16 ttft=145.9ms tpot=52.84ms e2e=938.5ms chunks=16 sent=1795623542.509724
+[req] idx=138 ts=203538ms in=29484 out=16 hashes=58
+[ok ] idx=137 out=16/16 ttft=4205.0ms tpot=60.71ms e2e=5115.6ms chunks=16 sent=1795623542.693097
+[req] idx=139 ts=206362ms in=7092 out=16 hashes=14
+[ok ] idx=138 out=16/16 ttft=2761.6ms tpot=12.21ms e2e=2944.7ms chunks=16 sent=1795623547.060873
+[req] idx=140 ts=206545ms in=6319 out=16 hashes=13
+[ok ] idx=139 out=16/16 ttft=141.5ms tpot=14.02ms e2e=351.9ms chunks=16 sent=1795623549.883961
+[req] idx=141 ts=206776ms in=8225 out=16 hashes=17
+[ok ] idx=140 out=16/16 ttft=190.2ms tpot=13.00ms e2e=385.2ms chunks=16 sent=1795623550.067719
+[req] idx=142 ts=206994ms in=35317 out=16 hashes=69
+[ok ] idx=141 out=16/16 ttft=175.4ms tpot=52.94ms e2e=969.6ms chunks=16 sent=1795623550.298108
+[req] idx=143 ts=210388ms in=29549 out=16 hashes=58
+[ok ] idx=142 out=16/16 ttft=3304.1ms tpot=55.99ms e2e=4144.0ms chunks=16 sent=1795623550.515939
+[req] idx=144 ts=213213ms in=6848 out=16 hashes=14
+[ok ] idx=143 out=16/16 ttft=2765.0ms tpot=11.99ms e2e=2944.8ms chunks=16 sent=1795623553.910095
+[req] idx=145 ts=213395ms in=8741 out=16 hashes=18
+[ok ] idx=144 out=16/16 ttft=133.9ms tpot=12.10ms e2e=315.5ms chunks=16 sent=1795623556.735610
+[req] idx=146 ts=213579ms in=7679 out=16 hashes=15
+[ok ] idx=145 out=16/16 ttft=144.0ms tpot=17.19ms e2e=401.9ms chunks=16 sent=1795623556.917309
+[req] idx=147 ts=213923ms in=44492 out=16 hashes=86
+[ok ] idx=146 out=16/16 ttft=310.2ms tpot=52.35ms e2e=1095.3ms chunks=16 sent=1795623557.100487
+[req] idx=148 ts=218247ms in=28790 out=16 hashes=57
+[ok ] idx=147 out=16/16 ttft=4157.9ms tpot=60.79ms e2e=5069.7ms chunks=16 sent=1795623557.445231
+[req] idx=149 ts=220997ms in=3784 out=16 hashes=8
+[ok ] idx=148 out=16/16 ttft=2685.4ms tpot=11.94ms e2e=2864.4ms chunks=16 sent=1795623561.769459
+[req] idx=150 ts=221177ms in=8288 out=16 hashes=17
+[ok ] idx=149 out=16/16 ttft=131.3ms tpot=13.94ms e2e=340.4ms chunks=16 sent=1795623564.519334
+[req] idx=151 ts=221400ms in=9896 out=16 hashes=20
+[ok ] idx=150 out=16/16 ttft=181.7ms tpot=12.13ms e2e=363.7ms chunks=16 sent=1795623564.698721
+[req] idx=152 ts=221585ms in=28943 out=16 hashes=57
+[ok ] idx=151 out=16/16 ttft=150.0ms tpot=52.06ms e2e=930.9ms chunks=16 sent=1795623564.922747
+[req] idx=153 ts=224366ms in=28731 out=16 hashes=57
+[ok ] idx=152 out=16/16 ttft=2710.0ms tpot=54.57ms e2e=3528.5ms chunks=16 sent=1795623565.107388
+[req] idx=154 ts=227111ms in=5721 out=16 hashes=12
+[ok ] idx=153 out=16/16 ttft=2683.4ms tpot=12.43ms e2e=2869.9ms chunks=16 sent=1795623567.887777
+[req] idx=155 ts=227397ms in=6879 out=16 hashes=14
+[ok ] idx=154 out=16/16 ttft=247.6ms tpot=12.53ms e2e=435.6ms chunks=16 sent=1795623570.632868
+[req] idx=156 ts=227580ms in=6219 out=16 hashes=13
+[ok ] idx=155 out=16/16 ttft=160.0ms tpot=11.93ms e2e=339.0ms chunks=16 sent=1795623570.919633
+[req] idx=157 ts=227801ms in=44242 out=16 hashes=86
+[ok ] idx=156 out=16/16 ttft=173.3ms tpot=53.33ms e2e=973.3ms chunks=16 sent=1795623571.102440
+[req] idx=158 ts=232101ms in=32298 out=16 hashes=64
+[ok ] idx=157 out=16/16 ttft=4138.7ms tpot=60.75ms e2e=5049.9ms chunks=16 sent=1795623571.322815
+[req] idx=159 ts=235213ms in=7963 out=16 hashes=16
+[ok ] idx=158 out=16/16 ttft=3020.6ms tpot=14.50ms e2e=3238.0ms chunks=16 sent=1795623575.623862
+[req] idx=160 ts=235503ms in=6570 out=16 hashes=13
+[req] idx=161 ts=235647ms in=8732 out=16 hashes=18
+[ok ] idx=159 out=16/16 ttft=251.4ms tpot=12.22ms e2e=434.7ms chunks=16 sent=1795623578.736389
+[ok ] idx=160 out=16/16 ttft=107.2ms tpot=12.27ms e2e=291.3ms chunks=16 sent=1795623579.024943
+[req] idx=162 ts=235831ms in=28699 out=16 hashes=57
+[ok ] idx=161 out=16/16 ttft=144.4ms tpot=52.53ms e2e=932.4ms chunks=16 sent=1795623579.169561
+[req] idx=163 ts=238575ms in=28982 out=16 hashes=57
+[ok ] idx=162 out=16/16 ttft=2684.6ms tpot=53.98ms e2e=3494.3ms chunks=16 sent=1795623579.353180
+[req] idx=164 ts=241356ms in=7178 out=16 hashes=15
+[ok ] idx=163 out=16/16 ttft=2713.8ms tpot=12.80ms e2e=2905.8ms chunks=16 sent=1795623582.098152
+[req] idx=165 ts=241574ms in=9313 out=16 hashes=19
+[ok ] idx=164 out=16/16 ttft=174.7ms tpot=13.46ms e2e=376.6ms chunks=16 sent=1795623584.878418
+[req] idx=166 ts=241798ms in=7758 out=16 hashes=16
+[ok ] idx=165 out=16/16 ttft=180.0ms tpot=12.10ms e2e=361.5ms chunks=16 sent=1795623585.096328
+[req] idx=167 ts=241981ms in=44530 out=16 hashes=86
+[ok ] idx=166 out=16/16 ttft=148.3ms tpot=52.55ms e2e=936.5ms chunks=16 sent=1795623585.319554
+[req] idx=168 ts=246305ms in=28913 out=16 hashes=57
+[ok ] idx=167 out=16/16 ttft=4164.0ms tpot=60.70ms e2e=5074.5ms chunks=16 sent=1795623585.503179
+[req] idx=169 ts=249066ms in=4280 out=16 hashes=9
+[ok ] idx=168 out=16/16 ttft=2708.6ms tpot=14.66ms e2e=2928.5ms chunks=16 sent=1795623589.827621
+[req] idx=170 ts=249295ms in=8343 out=16 hashes=17
+[req] idx=171 ts=249421ms in=9980 out=16 hashes=20
+[ok ] idx=169 out=16/16 ttft=189.3ms tpot=18.82ms e2e=471.5ms chunks=16 sent=1795623592.588099
+[ok ] idx=170 out=16/16 ttft=94.0ms tpot=12.29ms e2e=278.4ms chunks=16 sent=1795623592.816573
+[req] idx=172 ts=249607ms in=28755 out=16 hashes=57
+[ok ] idx=171 out=16/16 ttft=150.2ms tpot=52.25ms e2e=934.0ms chunks=16 sent=1795623592.942959
+[req] idx=173 ts=252357ms in=29309 out=16 hashes=58
+[ok ] idx=172 out=16/16 ttft=2686.0ms tpot=54.14ms e2e=3498.1ms chunks=16 sent=1795623593.129398
+[req] idx=174 ts=255178ms in=6496 out=16 hashes=13
+[ok ] idx=173 out=16/16 ttft=2755.3ms tpot=12.82ms e2e=2947.7ms chunks=16 sent=1795623595.879028
+[req] idx=175 ts=255428ms in=7307 out=16 hashes=15
+[ok ] idx=174 out=16/16 ttft=213.0ms tpot=13.47ms e2e=415.0ms chunks=16 sent=1795623598.700781
+[req] idx=176 ts=255660ms in=6682 out=16 hashes=14
+[ok ] idx=175 out=16/16 ttft=185.4ms tpot=12.08ms e2e=366.5ms chunks=16 sent=1795623598.950784
+[req] idx=177 ts=255842ms in=43610 out=16 hashes=85
+[ok ] idx=176 out=16/16 ttft=145.1ms tpot=52.53ms e2e=933.0ms chunks=16 sent=1795623599.182228
+[req] idx=178 ts=260103ms in=28791 out=16 hashes=57
+[ok ] idx=177 out=16/16 ttft=4098.7ms tpot=61.53ms e2e=5021.8ms chunks=16 sent=1795623599.363773
+[req] idx=179 ts=262854ms in=8186 out=16 hashes=16
+[ok ] idx=178 out=16/16 ttft=2730.8ms tpot=12.17ms e2e=2913.4ms chunks=16 sent=1795623603.625219
+[req] idx=180 ts=263038ms in=6755 out=16 hashes=14
+[ok ] idx=179 out=16/16 ttft=171.3ms tpot=12.25ms e2e=355.0ms chunks=16 sent=1795623606.378048
+[req] idx=181 ts=263220ms in=8818 out=16 hashes=18
+[ok ] idx=180 out=16/16 ttft=145.7ms tpot=12.23ms e2e=329.1ms chunks=16 sent=1795623606.560576
+[req] idx=182 ts=263404ms in=29292 out=16 hashes=58
+[ok ] idx=181 out=16/16 ttft=145.1ms tpot=52.42ms e2e=931.5ms chunks=16 sent=1795623606.742257
+[req] idx=183 ts=266226ms in=29209 out=16 hashes=58
+[ok ] idx=182 out=16/16 ttft=2750.8ms tpot=54.85ms e2e=3573.6ms chunks=16 sent=1795623606.925711
+[req] idx=184 ts=269046ms in=7494 out=16 hashes=15
+[ok ] idx=183 out=16/16 ttft=2769.7ms tpot=12.26ms e2e=2953.7ms chunks=16 sent=1795623609.747892
+[req] idx=185 ts=269191ms in=9404 out=16 hashes=19
+[req] idx=186 ts=269318ms in=7865 out=16 hashes=16
+[ok ] idx=184 out=16/16 ttft=117.6ms tpot=17.77ms e2e=384.1ms chunks=16 sent=1795623612.568690
+[ok ] idx=185 out=16/16 ttft=96.4ms tpot=12.30ms e2e=280.9ms chunks=16 sent=1795623612.712981
+[req] idx=187 ts=269501ms in=47770 out=16 hashes=93
+[ok ] idx=186 out=16/16 ttft=151.5ms tpot=20.31ms e2e=456.1ms chunks=16 sent=1795623612.840505
+[req] idx=188 ts=269993ms in=31735 out=16 hashes=62
+[ok ] idx=187 out=16/16 ttft=412.7ms tpot=55.06ms e2e=1238.6ms chunks=16 sent=1795623613.023748
+[req] idx=189 ts=273013ms in=4384 out=16 hashes=9
+[ok ] idx=188 out=16/16 ttft=2944.3ms tpot=12.29ms e2e=3128.5ms chunks=16 sent=1795623613.514930
+[req] idx=190 ts=273156ms in=8473 out=16 hashes=17
+[req] idx=191 ts=273301ms in=10430 out=16 hashes=21
+[ok ] idx=189 out=16/16 ttft=104.2ms tpot=12.29ms e2e=288.5ms chunks=16 sent=1795623616.535380
+[ok ] idx=190 out=16/16 ttft=106.8ms tpot=14.02ms e2e=317.1ms chunks=16 sent=1795623616.677979
+[req] idx=192 ts=273536ms in=29741 out=16 hashes=59
+[ok ] idx=191 out=16/16 ttft=193.8ms tpot=52.59ms e2e=982.6ms chunks=16 sent=1795623616.823135
+[req] idx=193 ts=276378ms in=28972 out=16 hashes=57
+[ok ] idx=192 out=16/16 ttft=2771.8ms tpot=54.80ms e2e=3593.9ms chunks=16 sent=1795623617.058193
+[req] idx=194 ts=279158ms in=6624 out=16 hashes=13
+[req] idx=195 ts=279303ms in=7394 out=16 hashes=15
+[req] idx=196 ts=279428ms in=6775 out=16 hashes=14
+[req] idx=197 ts=279611ms in=47694 out=16 hashes=93
+[req] idx=198 ts=280101ms in=29302 out=16 hashes=58
+[req] idx=199 ts=282923ms in=8392 out=16 hashes=17
+[req] idx=200 ts=283156ms in=6942 out=16 hashes=14
+[req] idx=201 ts=283339ms in=9090 out=16 hashes=18
+[req] idx=202 ts=283524ms in=29737 out=16 hashes=59
+[req] idx=203 ts=285385ms in=29104 out=16 hashes=57
+[req] idx=204 ts=286803ms in=7797 out=16 hashes=16
+[req] idx=205 ts=287349ms in=9511 out=16 hashes=19
+[req] idx=206 ts=287649ms in=7947 out=16 hashes=16
+[req] idx=207 ts=288364ms in=46797 out=16 hashes=91
+[req] idx=208 ts=288884ms in=29235 out=16 hashes=58
+[req] idx=209 ts=290415ms in=4543 out=16 hashes=9
+[req] idx=210 ts=290777ms in=8547 out=16 hashes=17
+[req] idx=211 ts=291424ms in=10799 out=16 hashes=22
+[req] idx=212 ts=292299ms in=32566 out=16 hashes=64
+[req] idx=213 ts=294687ms in=40139 out=16 hashes=79
+[ERR] idx=193 ts=276378ms in=28972 out=16/0 TimeoutError: 
+[ERR] idx=194 ts=279158ms in=6624 out=16/0 TimeoutError: 
+[ERR] idx=196 ts=279428ms in=6775 out=16/0 TimeoutError: 
+[ERR] idx=195 ts=279303ms in=7394 out=16/0 TimeoutError: 
+[req] idx=214 ts=295389ms in=6888 out=16 hashes=14
+[req] idx=215 ts=295720ms in=7584 out=16 hashes=15
+[req] idx=216 ts=297130ms in=7151 out=16 hashes=14
+[req] idx=217 ts=298093ms in=46108 out=16 hashes=90
+[req] idx=218 ts=298382ms in=28895 out=16 hashes=57
+[ERR] idx=198 ts=280101ms in=29302 out=16/0 TimeoutError: 
+[ERR] idx=197 ts=279611ms in=47694 out=16/0 TimeoutError: 
+[ERR] idx=199 ts=282923ms in=8392 out=16/0 TimeoutError: 
+[ERR] idx=201 ts=283339ms in=9090 out=16/0 TimeoutError: 
+[ERR] idx=200 ts=283156ms in=6942 out=16/0 TimeoutError: 
+[req] idx=219 ts=300787ms in=8558 out=16 hashes=17
+[req] idx=220 ts=304849ms in=7872 out=16 hashes=16
+[req] idx=221 ts=306511ms in=9202 out=16 hashes=18
+[req] idx=222 ts=308835ms in=30773 out=16 hashes=61
+[req] idx=223 ts=309207ms in=29017 out=16 hashes=57
+[ERR] idx=202 ts=283524ms in=29737 out=16/0 TimeoutError: 
+[ERR] idx=203 ts=285385ms in=29104 out=16/0 TimeoutError: 
+[ERR] idx=205 ts=287349ms in=9511 out=16/0 TimeoutError: 
+[ERR] idx=204 ts=286803ms in=7797 out=16/0 TimeoutError: 
+[req] idx=224 ts=310515ms in=7926 out=16 hashes=16
+[req] idx=225 ts=312806ms in=9983 out=16 hashes=20
+[ERR] idx=207 ts=288364ms in=46797 out=16/0 TimeoutError: 
+[ERR] idx=206 ts=287649ms in=7947 out=16/0 TimeoutError: 
+[req] idx=226 ts=313958ms in=8386 out=16 hashes=17
+[req] idx=227 ts=314597ms in=48146 out=16 hashes=94
+[req] idx=228 ts=314703ms in=29238 out=16 hashes=58
+[ERR] idx=208 ts=288884ms in=29235 out=16/0 TimeoutError: 
+[ERR] idx=209 ts=290415ms in=4543 out=16/0 TimeoutError: 
+[req] idx=229 ts=315273ms in=4889 out=16 hashes=10
+[ERR] idx=210 ts=290777ms in=8547 out=16/0 TimeoutError: 
+[ERR] idx=211 ts=291424ms in=10799 out=16/0 TimeoutError: 
+[req] idx=230 ts=316217ms in=8666 out=16 hashes=17
+[req] idx=231 ts=318659ms in=10871 out=16 hashes=22
+[req] idx=232 ts=322058ms in=38935 out=16 hashes=77
+[req] idx=233 ts=322706ms in=29309 out=16 hashes=58
+[ERR] idx=212 ts=292299ms in=32566 out=16/0 TimeoutError: 
+[ERR] idx=213 ts=294687ms in=40139 out=16/0 TimeoutError: 
+[ERR] idx=214 ts=295389ms in=6888 out=16/0 TimeoutError: 
+[ERR] idx=217 ts=298093ms in=46108 out=16/0 TimeoutError: 
+[ERR] idx=215 ts=295720ms in=7584 out=16/0 TimeoutError: 
+[ERR] idx=216 ts=297130ms in=7151 out=16/0 TimeoutError: 
+[ERR] idx=218 ts=298382ms in=28895 out=16/0 TimeoutError: 
+[req] idx=234 ts=324711ms in=7211 out=16 hashes=15
+[req] idx=235 ts=325013ms in=7758 out=16 hashes=16
+[req] idx=236 ts=326648ms in=7434 out=16 hashes=15
+[req] idx=237 ts=327443ms in=46662 out=16 hashes=91
+[req] idx=238 ts=327457ms in=28931 out=16 hashes=57
+[ERR] idx=222 ts=308835ms in=30773 out=16/0 TimeoutError: 
+[ERR] idx=221 ts=306511ms in=9202 out=16/0 TimeoutError: 
+[ERR] idx=219 ts=300787ms in=8558 out=16/0 TimeoutError: 
+[ERR] idx=220 ts=304849ms in=7872 out=16/0 TimeoutError: 
+[ERR] idx=223 ts=309207ms in=29017 out=16/0 TimeoutError: 
+[req] idx=239 ts=328729ms in=8717 out=16 hashes=18
+[req] idx=240 ts=329238ms in=8096 out=16 hashes=16
+[req] idx=241 ts=330980ms in=9614 out=16 hashes=19
+[req] idx=242 ts=332083ms in=29310 out=16 hashes=58
+[req] idx=243 ts=332085ms in=29358 out=16 hashes=58
+[ERR] idx=225 ts=312806ms in=9983 out=16/0 TimeoutError: 
+[ERR] idx=224 ts=310515ms in=7926 out=16/0 TimeoutError: 
+[req] idx=244 ts=332765ms in=8272 out=16 hashes=17
+[req] idx=245 ts=334787ms in=10235 out=16 hashes=20
+[ERR] idx=227 ts=314597ms in=48146 out=16/0 TimeoutError: 
+[ERR] idx=226 ts=313958ms in=8386 out=16/0 TimeoutError: 
+[ERR] idx=228 ts=314703ms in=29238 out=16/0 TimeoutError: 
+[req] idx=246 ts=335066ms in=8909 out=16 hashes=18
+[req] idx=247 ts=335460ms in=48643 out=16 hashes=95
+[req] idx=248 ts=337504ms in=29035 out=16 hashes=57
+[ERR] idx=229 ts=315273ms in=4889 out=16/0 TimeoutError: 
+[req] idx=249 ts=337716ms in=5003 out=16 hashes=10
+[ERR] idx=230 ts=316217ms in=8666 out=16/0 TimeoutError: 
+[ERR] idx=232 ts=322058ms in=38935 out=16/0 TimeoutError: 
+[ERR] idx=233 ts=322706ms in=29309 out=16/0 TimeoutError: 
+[ERR] idx=231 ts=318659ms in=10871 out=16/0 TimeoutError: 
+[req] idx=250 ts=338554ms in=9129 out=16 hashes=18
+[req] idx=251 ts=338826ms in=11294 out=16 hashes=23
+[req] idx=252 ts=342254ms in=31031 out=16 hashes=61
+[req] idx=253 ts=343880ms in=29219 out=16 hashes=58

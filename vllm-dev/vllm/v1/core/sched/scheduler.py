@@ -38,7 +38,9 @@ from vllm.v1.core.encoder_cache_manager import (
 )
 from vllm.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
 from vllm.v1.core.kv_cache_metrics import KVCacheMetricsCollector
+from vllm.v1.core.kvpilot_cachedattention import CachedAttentionPlacement
 from vllm.v1.core.kvpilot_exclusive import ExclusivePlacement
+from vllm.v1.core.kvpilot_strata import StrataPlacement
 from vllm.v1.core.sched.interface import PauseState, SchedulerInterface
 from vllm.v1.core.sched.output import (
     CachedRequestData,
@@ -271,6 +273,25 @@ class Scheduler(SchedulerInterface):
         self.kvpilot_exclusive = (
             self.kvpilot if isinstance(self.kvpilot, ExclusivePlacement) else None
         )
+        self.kvpilot_ca = (
+            self.kvpilot if isinstance(self.kvpilot, CachedAttentionPlacement) else None
+        )
+        if self.kvpilot_ca is not None:
+            # A request arriving while a prefill runs waits for it (P runs one
+            # request at a time); the input thread asks.
+            self.kvpilot_ca.set_busy(lambda: bool(self.running))
+        self.kvpilot_strata = (
+            self.kvpilot if isinstance(self.kvpilot, StrataPlacement) else None
+        )
+        # Signals that came before their request was freed (kvpilot_apply_placement).
+        self._kvpilot_early_signals: dict[str, dict] = {}
+        if self.kvpilot_exclusive is not None and self.kvpilot_exclusive.noevict:
+            # A block in DRAM: its value for every attention layer, per TP rank.
+            group = kv_cache_config.kv_cache_groups[self.kv_cache_manager.kvpilot_attn_gid]
+            self.kvpilot_exclusive.set_block_bytes(
+                group.kv_cache_spec.page_size_bytes * len(group.layer_names)
+                * self.parallel_config.tensor_parallel_size
+            )
         # Exclusive unblocking admits a request on its loaded prefix and first
         # prefill chunk alone; later chunks wait for the reserve (no preemption).
         self.kvpilot_unblocking = (
@@ -362,9 +383,16 @@ class Scheduler(SchedulerInterface):
             ):
                 # force to cache the last chunk
                 num_new_tokens = last_cache_position - num_computed_tokens
-            else:
-                # prefill the last few tokens
-                pass
+            elif (
+                self.kvpilot is not None
+                and num_computed_tokens >= last_cache_position
+                and num_new_tokens < request.num_tokens - num_computed_tokens
+            ):
+                # KVPilot: the last few tokens in one step, so the request ends
+                # before vLLM frees the state at its last block boundary
+                # (kvpilot_take_end_state); a batch's shared budget could split
+                # them. Less than a block: the next step takes them.
+                num_new_tokens = 0
         return num_new_tokens
 
     def schedule(self) -> SchedulerOutput:
@@ -504,8 +532,12 @@ class Scheduler(SchedulerInterface):
 
                     if self.kvpilot_unblocking:
                         # Its next prefill chunk waits for the reserve being
-                        # refilled; preempting would drop what it computed.
-                        self.kvpilot_exclusive.chunk_short()
+                        # refilled (or, shortfall drop, retries on dropped
+                        # held blocks); preempting would drop what it computed.
+                        if self.kvpilot_exclusive.chunk_short(
+                            self.kv_cache_manager.kvpilot_shortfall
+                        ):
+                            continue
                         kvpilot_chunk_waiting = True
                         break
 
@@ -608,6 +640,16 @@ class Scheduler(SchedulerInterface):
             and not kvpilot_chunk_waiting
             and self._pause_state == PauseState.UNPAUSED
         ):
+            if self.kvpilot_strata is not None:
+                # Strata's Algorithm 1 picks the step's batch; the loop below
+                # takes it from the queue's front.
+                self.kvpilot_strata.flush()
+                self.kvpilot_strata.reorder(
+                    self.waiting,
+                    token_budget,
+                    self.max_num_running_reqs - len(self.running),
+                    self.max_num_scheduled_tokens - token_budget,
+                )
             step_skipped_waiting = create_request_queue(self.policy)
 
             while (self.waiting or self.skipped_waiting) and token_budget > 0:
@@ -838,7 +880,10 @@ class Scheduler(SchedulerInterface):
                 lent = 0
                 if (
                     self.kvpilot_unblocking
-                    and num_external_computed_tokens >= self.block_size
+                    and (
+                        num_external_computed_tokens >= self.block_size
+                        or self.kvpilot_exclusive.drops
+                    )
                     and not load_kv_async
                 ):
                     lent = self.kvpilot_exclusive.lend(
@@ -1059,6 +1104,8 @@ class Scheduler(SchedulerInterface):
         if self.connector is not None:
             meta = self._build_kv_connector_meta(self.connector, scheduler_output)
             scheduler_output.kv_connector_metadata = meta
+            if self.kvpilot_exclusive is not None:
+                self.kvpilot_exclusive.metadata_built()
 
         # Build the connector meta for ECConnector
         if self.ec_connector is not None:
@@ -1937,6 +1984,8 @@ class Scheduler(SchedulerInterface):
                 request.streaming_queue = deque()
             self._enqueue_waiting_request(request)
             self.requests[request.request_id] = request
+            if self.kvpilot_ca is not None:
+                self.kvpilot_ca.wait(request)
             if self.connector is not None:
                 self.connector.on_new_request(request)
             if self.log_stats:
@@ -2028,6 +2077,15 @@ class Scheduler(SchedulerInterface):
         assert request.is_finished()
         self.kv_cache_manager.free(request)
         del self.requests[request.request_id]
+        signal = self._kvpilot_early_signals.pop(request.request_id, None)
+        if signal is not None:
+            # Its signal came while its blocks waited for the decode side's
+            # pull; the placement tracked them just now.
+            applied = self.kvpilot_apply_placement(request.request_id, signal)
+            logger.info(
+                "KVPilot placement applied remote_request_id=%s (deferred) %s",
+                request.request_id, applied,
+            )
 
     @property
     def pause_state(self) -> PauseState:
@@ -2054,8 +2112,9 @@ class Scheduler(SchedulerInterface):
         if self.connector is None:
             return False
         # Exclusive placement: a job in flight only reports back through a
-        # step's finished sends.
-        if self.kvpilot_exclusive is not None and self.kvpilot_exclusive.busy():
+        # step's finished sends; a preallocation list only reaches the
+        # workers through a step's metadata.
+        if self.kvpilot_exclusive is not None and self.kvpilot_exclusive.needs_step():
             return True
         # Finished requests waiting on delayed connector cleanup remain in
         # self.requests after they have been removed from scheduling queues.
@@ -2069,6 +2128,11 @@ class Scheduler(SchedulerInterface):
         safe tier and its prefill time per tier (kvpilot_placement)."""
         if self.kvpilot is None:
             raise RuntimeError(f"KVPilot signal for {request_id}: placement is off")
+        if request_id in self.requests:
+            # Not freed yet: its blocks wait for the decode side's pull, which
+            # a long (batched) step reports late. Applied once freed.
+            self._kvpilot_early_signals[request_id] = signal
+            return {"deferred": True}
         return self.kvpilot.apply(
             request_id, signal["tier"], signal["time"], signal.get("suffix")
         )

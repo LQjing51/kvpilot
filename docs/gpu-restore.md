@@ -81,9 +81,9 @@ EOF'
 
 | 组件 | 改了什么 | 装在哪 | KVPilot 标记 |
 |---|---|---|---|
-| Mooncake | `mooncake-store/` + `mooncake-integration/store/store_py.cpp` | `mooncake.store` 的 `.so`、`/usr/local/bin/mooncake_master` | `cuda_host_register_segment_succeeded`、`preload_shared_memory_segments`、`GetSharedMemorySegments`；SSD 加载还要 Python 属性 `batch_locate_local_ssd`；SSD 命中 load-through 还要 Python 属性 `batch_put_start_local`（client 把 put 拆成三个调用）；placement 还要 Python 属性 `batch_set_group_placement`、`batch_offload_local`（exclusive 直写 SSD）、`batch_remove_memory_replicas`（exclusive 只删 DRAM 副本、SSD 副本留着，2026-11-25；master 也要同一版：它让 exclusive 的 PutStart 能给只有磁盘副本的对象加内存副本、DRAM 下沉时有磁盘副本的只删不写），以及 master 里的 `KVPilot placement=` 字符串（2026-11-19 重构把 `SetGroupPriority` RPC 换成了 `SetGroupPlacement`，三个策略都按组淘汰，`store` 与 `mooncake_master` 必须一起换，否则 RPC 对不上） |
+| Mooncake | `mooncake-store/` + `mooncake-integration/store/store_py.cpp` | `mooncake.store` 的 `.so`、`/usr/local/bin/mooncake_master` | `cuda_host_register_segment_succeeded`、`preload_shared_memory_segments`、`GetSharedMemorySegments`；SSD 加载还要 Python 属性 `batch_locate_local_ssd`；SSD 命中 load-through 还要 Python 属性 `batch_put_start_local`（client 把 put 拆成三个调用）；placement 还要 Python 属性 `batch_set_group_placement`、`batch_offload_local`（exclusive 直写 SSD）、`batch_remove_memory_replicas`（exclusive 只删 DRAM 副本、SSD 副本留着，2026-11-25；master 也要同一版：它让 exclusive 的 PutStart 能给只有磁盘副本的对象加内存副本、DRAM 下沉时有磁盘副本的只删不写），以及 master 里的 `KVPilot placement=` 字符串（2026-11-19 重构把 `SetGroupPriority` RPC 换成了 `SetGroupPlacement`，三个策略都按组淘汰，`store` 与 `mooncake_master` 必须一起换，否则 RPC 对不上）；`cachedattention` 还要 master 里有这个策略名（2026-12-03，只改了 master，`store` 不用换；旧 master 遇到它启动报错） |
 | dynamo Rust | `lib/llm/src/preprocessor.rs`、`protocols/openai/validate.rs` | `dynamo/_core.abi3.so` | `cache_use_control`、`cache_use_max_tokens`、`forced_output_tokens`；`local SSD`（`cache_use_control` 允许 4）；`one entry per`（`cache_use_max_tokens` 允许按层级的列表） |
-| LMCache `c_ops` | `csrc/{mem_kernels.cu,mem_kernels.cuh,ssd_loader.cu,ssd_loader.cuh,pybind.cpp}`（未提交） | `dist-packages/lmcache/c_ops*.so` | Python 属性 `LayerwiseLoader`、`SsdLayerwiseLoader`；SSD 读带宽上限还要 `.so` 里有字符串 `KVPILOT_SSD_READ_GIBPS`；HBM→DRAM 写（store、exclusive）还要 `batched_memcpy_d2h`；SSD 命中 load-through 还要 `SsdLayerwiseLoader.wait_writeback` / `set_writeback`；`start()` 总带着写回参数，`c_ops` 缺它们时每次 SSD 加载都报错，exclusive 下也一样 |
+| LMCache `c_ops` | `csrc/{mem_kernels.cu,mem_kernels.cuh,ssd_loader.cu,ssd_loader.cuh,ssd_prefetch.h,pybind.cpp}`（未提交） | `dist-packages/lmcache/c_ops*.so` | Python 属性 `LayerwiseLoader`、`SsdLayerwiseLoader`；SSD 读带宽上限还要 `.so` 里有字符串 `KVPILOT_SSD_READ_GIBPS`；HBM→DRAM 写（store、exclusive）还要 `batched_memcpy_d2h`；SSD 命中 load-through 还要 `SsdLayerwiseLoader.wait_writeback` / `set_writeback`；`start()` 总带着写回参数，`c_ops` 缺它们时每次 SSD 加载都报错，exclusive 下也一样；`cachedattention` 还要 `SsdPrefetchReader`（缺它时 LMCache engine 初始化就报错）和 `SsdLayerwiseLoader.reading`（预取第一次让路时报错） |
 
 ### 2.1 一次查完
 
@@ -100,11 +100,12 @@ echo "  preload_shared_memory_segments:       $(cnt preload_shared_memory_segmen
 echo "mooncake_master $MM"
 echo "  GetSharedMemorySegments:              $(cnt GetSharedMemorySegments "$MM")"
 echo "  KVPilot placement=:                   $(cnt 'KVPilot placement=' "$MM")"
+echo "  cachedattention:                      $(cnt cachedattention "$MM")"
 echo "dynamo _core    $CORE"
 for s in cache_use_control cache_use_max_tokens forced_output_tokens "local SSD" "one entry per"; do
   echo "  $s: $(cnt "$s" "$CORE")"; done
 python3 -c 'import mooncake.store as s; S = s.MooncakeDistributedStore; print(" ", *(f"{a}: {hasattr(S, a)}" for a in ("batch_locate_local_ssd", "batch_put_start_local", "batch_set_group_placement", "batch_offload_local", "batch_remove_memory_replicas")))'
-python3 -c 'import lmcache.c_ops as c; print("lmcache c_ops  ", c.__file__); print("  LayerwiseLoader:", hasattr(c, "LayerwiseLoader"), " SsdLayerwiseLoader:", hasattr(c, "SsdLayerwiseLoader"), " wait_writeback:", hasattr(getattr(c, "SsdLayerwiseLoader", None), "wait_writeback"), " batched_memcpy_d2h:", hasattr(c, "batched_memcpy_d2h"))' 2>&1 | grep -v INFO
+python3 -c 'import lmcache.c_ops as c; print("lmcache c_ops  ", c.__file__); print("  LayerwiseLoader:", hasattr(c, "LayerwiseLoader"), " SsdLayerwiseLoader:", hasattr(c, "SsdLayerwiseLoader"), " wait_writeback:", hasattr(getattr(c, "SsdLayerwiseLoader", None), "wait_writeback"), " batched_memcpy_d2h:", hasattr(c, "batched_memcpy_d2h"), " SsdPrefetchReader:", hasattr(c, "SsdPrefetchReader"), " reading:", hasattr(getattr(c, "SsdLayerwiseLoader", None), "reading"))' 2>&1 | grep -v INFO
 CO=$(python3 -c 'import lmcache.c_ops as c; print(c.__file__)' 2>/dev/null)
 echo "  KVPILOT_SSD_READ_GIBPS: $(cnt KVPILOT_SSD_READ_GIBPS "$CO")"
 python3 -c 'import vllm, lmcache; print("vllm   ", vllm.__file__); print("lmcache", lmcache.__file__)' 2>&1 | grep -v INFO
@@ -294,6 +295,14 @@ ssh Taiji-GPU 'cp /cfs_cloud_code/kiry/wheels/flashinfer_cubin-0.6.12-py3-none-a
 ```
 
 它还要现编 TensorRT-LLM 的分组 GEMM，nvcc 必须在 PATH 里（`disagg_lmcache.sh` 自己设 `CUDA_HOME`、PATH）。
+
+**新机器第一次起 Qwen3.8 会因 KV 显存不够起不来**（2026-11-26，Taiji-GPU-2）：编译缓存（`~/.triton/cache`、
+`~/.cache/vllm/torch_compile_cache`、`~/.tensorrt_llm/cache`）是空的，profiling 时 Triton autotune 等的显存被算进非 KV
+开销，P / D 的 `Available KV cache memory` 只有 4.17 / 3.29 GiB（正常 38.43 / 35.54），D 报 `To serve at least one
+request with the model's max seq len (262144) ... larger than the available KV cache memory`。这一次失败已把缓存编好，
+`cleanforce` 后重起即正常。`run_ab.sh` 的 setup 重试救不了它：worker 挂掉后 launcher 的 `kill -TERM 0` 把 `run_ab.sh`
+自己也杀了（log 里只有一行 `Terminated`），`run_exp1new.sh` 接着跑下一档，这一档要单独重跑（2026-12-03 新 Taiji-GPU
+上 CachedAttention 的 SWE Qwen3.8 RPM 60 就是这样）。最好在新机器上先用 Qwen3.8 起一次服务、`cleanforce`，再开始成组实验。
 
 ## 3. 最后确认
 

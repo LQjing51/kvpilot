@@ -1,4 +1,4 @@
-"""A synthetic agent trace built to separate LRU < belady < KVPilot.
+"""A synthetic multi-turn agent trace built to separate LRU < belady < KVPilot.
 
 The three placements keep different things in the fast tiers:
 
@@ -7,7 +7,9 @@ The three placements keep different things in the fast tiers:
           hidden by this turn's compute;
   KVPilot whatever would stall the GPU if it were not there.
 
-Four kinds of session, mixed by `--cycle` (turns of each per cycle):
+Four kinds of session, mixed by `--cycle` (turns of each per cycle). Every
+session grows: a turn's prompt is the previous turn's prompt and output plus
+its own suffix.
 
   warm   a short prefix reused every few requests: small enough that every
          placement holds it, so LRU keeps a real hit rate and the baseline is
@@ -29,18 +31,17 @@ Sizing: `warm` + `keep` should fit in HBM + DRAM, `+ hide` should not, so
 belady spills `keep` (used later) while KVPilot spills `hide`. A kind's reuse
 gap is its session count times the cycle length over its turns per cycle; the
 gaps decide what belady keeps, so keep `hide` and `warm` gaps below `keep`'s.
+`warm` and `keep` live through the whole trace: a session's first turn
+computes its whole prefix whatever the placement.
 
-`warm` and `keep` are static by default (`--static`): each turn re-reads the
-same context with a new suffix, so a `keep` turn computes just its suffix and
-its prefix load is nearly all exposed. A growing session would also recompute
-the partial block its previous turn ended in -- half a hybrid block (768
-tokens on Qwen3.6) on average, six times the suffix. Prefixes are multiples of
-3072 (every model's block) for that reason. `hide` grows: a hybrid model keeps
-a state only where a turn ends, and its suffix is longer than a block.
+A `keep` turn computes more than its suffix: the previous turn's KV (and a
+hybrid model's state) is reused only up to the last block boundary it ended
+past, so the turn also recomputes that partial block and the previous output
+-- half a block on average (768 tokens on Qwen3.6, block 1536).
 
 Rows are Mooncake replay lines (vllm-dev/benchmarks/multi_turn): one request
 per line, each session's turns in order, hash ids continuing the previous
-turn's prompt (and output, when the session grows).
+turn's prompt and output.
 
     python3 make_synth.py --out synth.jsonl
     python3 sim_synth.py synth.jsonl qwen3-30b,qwen3.6-fp8,qwen3.8 lru,belady,exclb
@@ -62,16 +63,13 @@ def build(a):
             for k in KINDS}
     cycle = dict(x.split(":") for x in a.cycle.split(","))
     cycle = {k: int(v) for k, v in cycle.items()}
-    static = set(filter(None, a.static.split(",")))
-    for k in static:
-        # A hybrid's state is where the previous turn ended: inside the shared
-        # prefix only if the prefix ends on a block and the suffix is shorter
-        # than one. Blocks: 512 (Qwen3-30B), 1536 (Qwen3.6), 1024 (Qwen3.8).
-        assert spec[k][0] % 3072 == 0 and spec[k][1] < 1024, (k, spec[k])
 
     def start(kind, joined=0):
         prefix, suffix, turns = spec[kind]
-        tokens = prefix if kind in static else prefix + joined * (suffix + a.output)
+        # Sessions alive from the start end at staggered times (`joined` turns
+        # already gone) but start near `prefix`, not `joined` growths long.
+        # The jitter puts them at random points of a block, as real ones are.
+        tokens = prefix + rng.randrange(a.jitter)
         return f"{kind}-{next(nid)}", {
             "tokens": tokens, "left": turns - joined,
             "hashes": [next(nid) for _ in range(tokens // BLOCK + 2)]}
@@ -96,18 +94,12 @@ def build(a):
             turn[kind] += 1
             s = sess[sid]
             n_tok = s["tokens"] + spec[kind][1]
-            ids = s["hashes"][: s["tokens"] // BLOCK]
-            if kind in static:
-                # This turn's own tokens are new; the context before them is not.
-                ids = ids + [next(nid) for _ in range(n_tok // BLOCK - len(ids))]
-            else:
-                ids = s["hashes"][: n_tok // BLOCK]
-                s["tokens"] = n_tok + a.output
+            while len(s["hashes"]) < n_tok // BLOCK:
+                s["hashes"].append(next(nid))
             out.append({"timestamp": 0, "session_id": sid, "round_index": 0,
                         "input_length": n_tok, "prefix_length": 0, "output_length": a.output,
-                        "hash_ids": ids})
-            while len(s["hashes"]) < s["tokens"] // BLOCK + 2:
-                s["hashes"].append(next(nid))
+                        "hash_ids": s["hashes"][: n_tok // BLOCK]})
+            s["tokens"] = n_tok + a.output
             s["left"] -= 1
             if s["left"] <= 0:
                 sid2, s2 = start(kind)
@@ -126,8 +118,8 @@ def main():
         p.add_argument(f"--{k}-prefix", type=int, default=pre)
         p.add_argument(f"--{k}-suffix", type=int, default=suf)
         p.add_argument(f"--{k}-turns", type=int, default=turns)
-    p.add_argument("--static", default="warm,keep",
-                   help="kinds whose every turn re-reads the same context (no growth)")
+    p.add_argument("--jitter", type=int, default=3072,
+                   help="sessions start up to this many tokens past their prefix")
     p.add_argument("--output", type=int, default=16, help="output tokens per turn")
     p.add_argument("--seed", type=int, default=0)
     a = p.parse_args()

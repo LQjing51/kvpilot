@@ -302,9 +302,18 @@ if [[ "$MODE" == "setup" ]]; then
     # master_server_address and metadata_server fields in
     # configs/mooncake-{prefiller,decoder}-config.yaml.
     echo "Starting mooncake_master on port ${MOONCAKE_PORT}..."
-    # The master reads KVPILOT_PLACEMENT from this environment.
-    echo "  KVPILOT_PLACEMENT=${KVPILOT_PLACEMENT:-lru}" \
-        "high_watermark=${MOONCAKE_EVICTION_HIGH_WATERMARK:-0.9}"
+    # The master reads KVPILOT_PLACEMENT from this environment; the prefill
+    # side of no-evict placement reads the watermark and the master's DRAM use
+    # (its metrics) from the workers' environment.
+    # KVPILOT_MASTER_PLACEMENT, when set, is the master's instead (the empty
+    # string = LRU): the Strata arms run the scheduler on LRU placement, so
+    # only this gives them CachedAttention's DRAM eviction.
+    export MOONCAKE_EVICTION_HIGH_WATERMARK="${MOONCAKE_EVICTION_HIGH_WATERMARK:-0.9}"
+    export KVPILOT_MOONCAKE_METRICS=http://127.0.0.1:9005/metrics
+    MASTER_PLACEMENT="${KVPILOT_MASTER_PLACEMENT-${KVPILOT_PLACEMENT:-}}"
+    echo "  KVPILOT_PLACEMENT=${MASTER_PLACEMENT:-lru}" \
+        "high_watermark=${MOONCAKE_EVICTION_HIGH_WATERMARK}"
+    KVPILOT_PLACEMENT="$MASTER_PLACEMENT" \
     mooncake_master \
         -rpc_port "$MOONCAKE_PORT" \
         -rpc_thread_num 64 \

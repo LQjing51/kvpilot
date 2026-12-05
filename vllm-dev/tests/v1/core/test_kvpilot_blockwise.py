@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from vllm.v1.core import kvpilot_belady, kvpilot_heap
+from vllm.v1.core import kvpilot_belady, kvpilot_exclusive, kvpilot_heap, kvpilot_placement
 from vllm.v1.core import kvpilot_blockwise as bw
 from vllm.v1.core.block_pool import BlockPool
 from vllm.v1.core.kv_cache_utils import make_block_hash_with_group_id
@@ -104,6 +104,37 @@ def test_place_fewest_hbm_then_most_ssd(model):
     assert model.e2e(40 * 512, 1, (d + x + 1) * 512, 0) >= 10.01 * 1.05
 
 
+def test_place_maxhbm_puts_no_dram(model):
+    # 20 blocks, suffix 100 (safe below 11.55 ms): an SSD block reads in
+    # 5.12 ms, so two on SSD (10.24 ms), the other 18 in HBM, none in DRAM.
+    assert bw.place_maxhbm(model, 20, [[1.0, 100]]) == (18, 0, 2)
+    # Suffix 1 (compute 10.01 ms): still two; long compute: all on SSD.
+    assert bw.place_maxhbm(model, 40, [[1.0, 1]]) == (38, 0, 2)
+    assert bw.place_maxhbm(model, 2, [[1.0, 2000]]) == (0, 0, 2)
+
+
+def test_maxhbm_signal_and_blocking(monkeypatch, model):
+    monkeypatch.setenv("KVPILOT_PLACEMENT", "exclusive-penalty-blockwise-unblocking")
+    monkeypatch.setattr(kvpilot_heap, "_CLS", kvpilot_heap.PyIndexedHeap)
+    pool = BlockPool(num_gpu_blocks=32, enable_caching=True, hash_block_size=BS)
+    excl = ExclusivePlacement(pool, BS, model=model, blockwise=True, maxhbm=True)
+    conn = Conn()
+    excl.bind(conn)
+    assert not excl.unblocking
+    _run(pool, excl, "a", [b"a%d" % i for i in range(20)])
+    assert excl.apply("a", "HBM", [1.0, 2.0, 3.0], [[1.0, 100]])["layout"] == [18, 0, 2]
+    with pytest.raises(ValueError):
+        ExclusivePlacement(pool, BS, model=model, maxhbm=True)
+    monkeypatch.setenv("KVPILOT_BLOCKWISE_LAYOUT", "maxhbm")
+    monkeypatch.setenv("KVPILOT_EXCL_BLOCKING", "1")
+    assert kvpilot_placement.layout(kvpilot_placement.EXCLUSIVE_BLOCKWISE) == "maxhbm"
+    assert kvpilot_placement.blocking(kvpilot_placement.EXCLUSIVE_BLOCKWISE)
+    with pytest.raises(ValueError):
+        kvpilot_placement.layout(kvpilot_placement.EXCLUSIVE_NOEVICT)
+    with pytest.raises(ValueError):
+        kvpilot_placement.blocking(kvpilot_placement.EXCLUSIVE_UNBLOCKING)
+
+
 def test_reqwise_tier_and_times(model):
     # 20 blocks, suffix 100: compute 11 ms; all in DRAM loads in 10.24 ms
     # (hidden), all on SSD in 102.4 ms (not).
@@ -135,6 +166,18 @@ def test_penalties_grow_toward_the_head(model):
     assert len(pens) == 20
     assert all(a >= b - 1e-9 for a, b in zip(pens, pens[1:]))
     assert bw.hbm_penalty(model, 30, dist, 20, 0) >= 0
+
+
+def test_fit_places_within_the_space_left(model):
+    dist = [[1.0, 100]]
+    # Room for all: as place (20 blocks, safe below 11.55 ms).
+    assert bw.fit(model, 20, dist, 100, 100) == bw.place(model, 20, dist) == (0, 18, 2)
+    # DRAM holds 10: the rest would be 10 SSD blocks (51.2 ms); HBM takes
+    # the head until 2 SSD blocks are left (10.24 ms), then no more SSD.
+    assert bw.fit(model, 20, dist, 100, 10) == (8, 10, 2)
+    # HBM holds 5 as well: nothing is safe, the least exposed is the most
+    # HBM and DRAM.
+    assert bw.fit(model, 20, dist, 5, 10) == (5, 10, 5)
 
 
 class Conn:
@@ -261,6 +304,73 @@ def test_shared_block_keeps_fastest_tier_and_dearest_penalty(monkeypatch, tmp_pa
     ha, hc = excl._claims.heads["a"], excl._claims.heads["c"]
     assert hc.dram_pen[0] > ha.dram_pen[0]
     assert job["dram_pen"][2] == hc.dram_pen[0]
+
+
+def _noevict(monkeypatch, tmp_path, dram_free):
+    """No-evict with SSD slow enough that no SSD block is safe, the master's
+    DRAM `dram_free[0]` blocks short of its watermark."""
+    monkeypatch.setenv("KVPILOT_PLACEMENT", "exclusive-penalty-blockwise-unblocking-noevict")
+    monkeypatch.setenv("KVPILOT_MOONCAKE_METRICS", "http://master/metrics")
+    monkeypatch.setenv("MOONCAKE_EVICTION_HIGH_WATERMARK", "0.9")
+    monkeypatch.setattr(kvpilot_heap, "_CLS", kvpilot_heap.PyIndexedHeap)
+    monkeypatch.setattr(kvpilot_exclusive, "_NOEVICT_HBM_FREE", 2)
+
+    class DramUse:
+        def __init__(self, url):
+            pass
+
+        def value(self):
+            return 90.0 - dram_free[0], 100.0
+
+    monkeypatch.setattr(kvpilot_exclusive, "_DramUse", DramUse)
+    model = _model(tmp_path, c_ssd=0.1)
+    pool = BlockPool(num_gpu_blocks=32, enable_caching=True, hash_block_size=BS)
+    excl = ExclusivePlacement(pool, BS, reserve=2, model=model, blockwise=True, noevict=True)
+    conn = Conn()
+    excl.bind(conn)
+    excl.set_block_bytes(1)
+    return pool, excl, conn
+
+
+def test_noevict_places_within_the_space_left(monkeypatch, tmp_path):
+    dram_free = [100]
+    pool, excl, conn = _noevict(monkeypatch, tmp_path, dram_free)
+    # Room for all: all six safe in DRAM, as place.
+    _run(pool, excl, "a", [b"a%d" % i for i in range(6)])
+    out = excl.apply("a", "HBM", [1.0, 2.0, 3.0], [[1.0, 200]])
+    assert out["layout"] == [0, 6, 0] and excl.stats["fit_changed"] == 0
+    _done(excl, conn)
+    # One DRAM block left and no SSD block safe: HBM keeps the other five,
+    # nothing in DRAM is evicted for them.
+    dram_free[0] = 1
+    b = _run(pool, excl, "b", [b"b%d" % i for i in range(6)])
+    out = excl.apply("b", "HBM", [1.0, 2.0, 3.0], [[1.0, 200]])
+    assert out["layout"] == [5, 1, 0] and excl.stats["fit_changed"] == 1
+    (job,) = conn.jobs
+    assert job["dram"] == [5] and job["ssd"] == [] and job["drop"] == []
+    _done(excl, conn)
+    assert all(x.kvp_held for x in b[:5]) and b[5].block_hash is None
+    # A job writing to DRAM counts until done: the room it takes is gone.
+    dram_free[0] = 3
+    _run(pool, excl, "c", [b"c%d" % i for i in range(6)])
+    out = excl.apply("c", "HBM", [1.0, 2.0, 3.0], [[1.0, 200]])
+    assert out["layout"] == [3, 3, 0]
+    _run(pool, excl, "d", [b"d%d" % i for i in range(6)])
+    out = excl.apply("d", "HBM", [1.0, 2.0, 3.0], [[1.0, 200]])
+    assert out["layout"] == [6, 0, 0]
+
+
+def test_noevict_drops_the_dram_copies_of_a_last_turn(monkeypatch, tmp_path):
+    pool, excl, conn = _noevict(monkeypatch, tmp_path, [100])
+    _run(pool, excl, "a", [b"a%d" % i for i in range(6)])
+    excl.apply("a", "HBM", [1.0, 2.0, 3.0], [[1.0, 200]])
+    _done(excl, conn)
+    # Its next turn loads the prompt and ends the session.
+    _run(pool, excl, "a2", [b"a%d" % i for i in range(6)])
+    excl.apply("a2", None, None)
+    (job,) = conn.jobs
+    assert job["drop"] == list(range(6)) and job["zero"] == []
+    assert not any(h in excl._lower for h in (b"a%d" % i for i in range(6)))
 
 
 def test_lru_sends_the_release_order(monkeypatch):

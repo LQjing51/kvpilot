@@ -68,7 +68,7 @@ for ax, s in zip(axes, SUFFIXES):
         # SSD above its line, DRAM below: the compute line runs just above DRAM.
         up = tier == "ssd"
         ax.annotate(tier.upper(), (P[1], y[1]), xytext=(4, 3 if up else -3),
-                    textcoords="offset points", fontsize=6.5, color=LOAD,
+                    textcoords="offset points", fontsize=6.5, color="#B82F32",
                     ha="right" if up else "left", va="bottom" if up else "top",
                     path_effects=HALO)
     ax.set_xscale("log", base=2)

@@ -50,6 +50,7 @@ from vllm.v1.core.kv_cache_utils import (
     init_none_hash,
     resolve_kv_cache_block_sizes,
 )
+from vllm.v1.core.kvpilot_cachedattention import CachedAttentionPlacement
 from vllm.v1.core.sched.interface import PauseState, SchedulerInterface
 from vllm.v1.core.sched.output import SchedulerOutput
 from vllm.v1.core.single_type_kv_cache_manager import register_all_kvcache_specs
@@ -1543,6 +1544,11 @@ class EngineCoreProc(EngineCore):
                         except Exception:
                             self._handle_request_preproc_error(req)
                             continue
+                        kvpilot = getattr(self.scheduler, "kvpilot", None)
+                        if isinstance(kvpilot, CachedAttentionPlacement):
+                            # Before the busy loop takes it: a request that
+                            # arrives during a forward is fetched during it.
+                            kvpilot.arrive(request[0])
                     else:
                         request = generic_decoder.decode(data_frames)
 

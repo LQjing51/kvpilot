@@ -15,6 +15,7 @@ class FakeConnector:
         self.jobs = []
         self.evicts = []
         self.orders = []
+        self.prealloc = []
 
     def kvpilot_chunk_hashes(self, request_id, token_ids, n):
         return [1000 + i for i in range(n)]
@@ -28,17 +29,21 @@ class FakeConnector:
     def kvpilot_exclusive_evict(self, request_id, evict):
         self.evicts.append((request_id, evict))
 
+    def kvpilot_exclusive_prealloc(self, hashes):
+        self.prealloc.append(list(hashes))
+
 
 def _time(hbm_pen, dram_pen):
     """A signal's [t_hbm, t_dram, t_ssd] with these two penalties."""
     return [10.0, 10.0 + hbm_pen, 10.0 + hbm_pen + dram_pen]
 
 
-def _make(monkeypatch, blocks=64, reserve=0):
+def _make(monkeypatch, blocks=64, reserve=0, shortfall="lend", prealloc=0):
     monkeypatch.setenv("KVPILOT_PLACEMENT", "exclusive-penalty-reqwise")
     monkeypatch.setattr(kvpilot_heap, "_CLS", kvpilot_heap.PyIndexedHeap)
     pool = BlockPool(num_gpu_blocks=blocks, enable_caching=True, hash_block_size=BS)
-    excl = ExclusivePlacement(pool, BS, reserve=reserve)
+    excl = ExclusivePlacement(pool, BS, reserve=reserve, shortfall=shortfall,
+                              prealloc=prealloc)
     conn = FakeConnector()
     excl.bind(conn)
     return pool, excl, conn
@@ -373,9 +378,10 @@ def test_exclusive_signal_keeps_no_reserve(monkeypatch):
     assert conn.jobs == [] and not excl.unblocking
 
 
-def _held_pool(monkeypatch, reserve):
+def _held_pool(monkeypatch, reserve, shortfall="lend", prealloc=0):
     """a and b held in HBM (b cheaper to expose), 9 blocks free."""
-    pool, excl, conn = _make(monkeypatch, blocks=16, reserve=reserve)
+    pool, excl, conn = _make(monkeypatch, blocks=16, reserve=reserve, shortfall=shortfall,
+                             prealloc=prealloc)
     a = _run(pool, excl, "a", [b"a1", b"a2", b"a3"])
     b = _run(pool, excl, "b", [b"b1", b"b2", b"b3"])
     excl.apply("a", "HBM", _time(9.0, 40.0))
@@ -443,13 +449,130 @@ def test_admission_refills_the_reserve(monkeypatch):
 def test_next_chunk_short_refills_the_reserve(monkeypatch):
     pool, excl, conn, a, b = _held_pool(monkeypatch, reserve=4)
     pool.get_new_blocks(9)  # a long prompt's first chunk took every free block
-    excl.chunk_short()
+    assert not excl.chunk_short(4)
     (job,) = conn.jobs
     assert job["req"] == "demote" and len(job["block_ids"]) == 4
     assert excl.stats["chunk_wait"] == 1
     # Still in flight on the next step: nothing more to demote.
-    excl.chunk_short()
+    assert not excl.chunk_short(4)
     assert len(conn.jobs) == 1 and excl.stats["chunk_wait"] == 2
+
+
+def test_shortfall_wait_lends_nothing(monkeypatch):
+    pool, excl, conn, a, b = _held_pool(monkeypatch, reserve=4, shortfall="wait")
+    # What lend would borrow: the admission waits for a demotion instead.
+    assert excl.lend("r", 11, 9, [b[0]]) == 0
+    assert conn.evicts == [] and conn.jobs == []
+    assert pool.get_num_free_blocks() == 9 and not excl.drops
+
+
+def test_shortfall_drop_frees_held_blocks_unwritten(monkeypatch):
+    pool, excl, conn, a, b = _held_pool(monkeypatch, reserve=4, shortfall="drop")
+    assert excl.drops
+    # Short of 2, with nothing loaded: b's tail goes, written nowhere.
+    assert excl.lend("r", 11, 0, [b[0]]) == 2
+    assert conn.evicts == [] and conn.jobs == []
+    assert b[2].block_hash is None and b[1].block_hash is None
+    assert b[0].block_hash == b"b1" and pool.get_num_free_blocks() == 11
+    assert excl.stats["dropped"] == 2
+    # b's next turn computes b2, b3 again; nothing below to drop then.
+    _run(pool, excl, "b2", [b"b1", b"b2", b"b3", b"b4"])
+    excl.apply("b2", "HBM", _time(2.0, 30.0))
+    assert conn.jobs == []
+    # Past the held blocks: nothing is dropped, the admission waits.
+    assert excl.lend("r2", 30, 0, []) == 0
+    assert excl.stats["drop_no_fit"] == 1
+
+
+def test_shortfall_drop_feeds_a_short_chunk(monkeypatch):
+    pool, excl, conn, a, b = _held_pool(monkeypatch, reserve=4, shortfall="drop")
+    pool.get_new_blocks(9)
+    assert excl.chunk_short(3)
+    assert pool.get_num_free_blocks() == 3 and excl.stats["chunk_wait"] == 0
+    assert [x.block_hash for x in b] == [None, None, None]
+
+
+def test_prealloc_names_the_held_blocks_next_in_line(monkeypatch):
+    # 9 blocks free, within 6 of the reserve: near a shortfall.
+    pool, excl, conn = _make(monkeypatch, blocks=16, reserve=4, prealloc=6)
+    conn.kvpilot_chunk_hashes = lambda rid, toks, n: [f"{rid}{i}" for i in range(n)]
+    _run(pool, excl, "a", [b"a1", b"a2", b"a3"])
+    b = _run(pool, excl, "b", [b"b1", b"b2", b"b3"])
+    # Each signal refilled the reserve and named the held blocks lending
+    # takes next: the cheapest to expose, tail first.
+    excl.apply("a", "HBM", _time(9.0, 40.0))
+    excl.apply("b", "HBM", _time(2.0, 30.0))
+    assert conn.prealloc == [["a2", "a1", "a0"], ["b2", "b1", "b0", "a2", "a1", "a0"]]
+    # Idle, the engine steps once more to carry the new list to the workers.
+    assert excl.needs_step() and not excl.busy()
+    excl.metadata_built()
+    assert not excl.needs_step()
+    excl.keep_reserve()
+    assert len(conn.prealloc) == 2 and not excl.needs_step()  # unchanged: not sent again
+    # Lending b's tail (b1 is the request's own hit) moves the window on.
+    assert excl.lend("r", 11, 9, [b[0]]) == 2
+    pool.get_new_blocks(2)
+    excl.keep_reserve()
+    assert conn.prealloc[-1] == ["b0", "a2", "a1", "a0"]
+    assert excl.stats["prealloc_updates"] == 3
+
+
+def test_prealloc_only_near_a_shortfall(monkeypatch):
+    # Reserve 2, window 3: on below 5 free blocks, off from 8.
+    pool, excl, conn = _make(monkeypatch, blocks=16, reserve=2, prealloc=3)
+    conn.kvpilot_chunk_hashes = lambda rid, toks, n: [f"{rid}{i}" for i in range(n)]
+    _run(pool, excl, "a", [b"a1", b"a2", b"a3"])
+    _run(pool, excl, "b", [b"b1", b"b2", b"b3"])
+    excl.apply("a", "HBM", _time(9.0, 40.0))
+    excl.apply("b", "HBM", _time(2.0, 30.0))
+    assert conn.prealloc == [[]]  # 9 free
+    taken = pool.get_new_blocks(5)
+    excl.keep_reserve()
+    assert conn.prealloc[-1] == ["b2", "b1", "b0"]  # 4 free
+    pool.free_blocks(taken[:2])
+    excl.keep_reserve()
+    assert len(conn.prealloc) == 2  # 6 free: still on
+    pool.free_blocks(taken[2:])
+    excl.keep_reserve()
+    assert conn.prealloc[-1] == []  # 9 free
+
+
+def test_prealloc_needs_lending(monkeypatch):
+    with pytest.raises(ValueError):
+        _make(monkeypatch, blocks=16, prealloc=8)
+    with pytest.raises(ValueError):
+        _make(monkeypatch, blocks=16, reserve=4, shortfall="wait", prealloc=8)
+
+
+def test_shortfall_needs_reqwise_unblocking(monkeypatch):
+    with pytest.raises(ValueError):
+        _make(monkeypatch, blocks=16, shortfall="drop")
+    with pytest.raises(ValueError):
+        _make(monkeypatch, blocks=16, reserve=4, shortfall="later")
+
+
+def test_snapshot_counts_blocks_by_tier_and_need(monkeypatch):
+    from vllm.v1.core import kvpilot_snapshot
+
+    pool, excl, conn = _make(monkeypatch, blocks=16)
+    lmc = {}
+    conn.kvpilot_chunk_hashes = lambda rid, toks, n: [
+        lmc.setdefault((rid, i), len(lmc)) for i in range(n)
+    ]
+    _run(pool, excl, "a", [b"a1", b"a2"])
+    excl.apply("a", "DRAM", _time(1.0, 4.0))
+    _done(excl, conn)
+    _run(pool, excl, "b", [b"b1", b"b2", b"b3"])
+    excl.apply("b", "HBM", _time(2.0, 30.0))
+    _run(pool, excl, "c", [b"c1"])
+    # The master holds a's chunks in DRAM (and, say, b1's too).
+    dram = {lmc[("a", 0)], lmc[("a", 1)], lmc[("b", 0)]}
+    conn.kvpilot_dram_resident = lambda hashes: [h in dram for h in hashes]
+    s = kvpilot_snapshot.take(pool, excl.claims, conn)
+    assert s["hbm"] == 4 and s["dram"] == 3 and s["both"] == 1 and s["tracked"] == 6
+    assert s["hbm_need"] == {"HBM": 3, "pending": 1}
+    assert s["dram_need"] == {"DRAM": 2, "HBM": 1}
+    assert s["all_need"] == {"DRAM": 2, "HBM": 3, "pending": 1}
 
 
 def test_lend_skips_blocks_whose_lower_copy_is_being_dropped(monkeypatch):

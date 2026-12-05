@@ -71,6 +71,13 @@ GROUP_CHUNKS = 64
 # Chunks staged per SSD pass, all layers each: 192 MiB per rank for
 # Qwen3-30B-A3B at TP 2.
 SSD_GROUP_CHUNKS = 8
+# A preallocated replica older than this is revoked and allocated again: the
+# master frees an unfinished put after 10 min (another PutStart of its key
+# could replace it after 30 s, but every path takes the pool's first).
+PREALLOC_TTL_S = 300.0
+# Blocks allocated per PutStart of the pool: a take() waits for one batch at
+# most (48 values each for Qwen3-30B-A3B, ~0.25 ms per block).
+PREALLOC_BATCH = 16
 
 
 def _remote_backend(engine):
@@ -100,6 +107,149 @@ def _slots(block_ids: list[int], chunk: int) -> torch.Tensor:
     return (bids.unsqueeze(1) * chunk + torch.arange(chunk)).flatten()
 
 
+class Prealloc:
+    """DRAM replicas allocated ahead of time, for one TP rank, for the held
+    HBM blocks next in line to leave HBM (exclusive unblocking with
+    KVPILOT_EXCL_PREALLOC_BLOCKS): a lend (Evictor) or a write to DRAM
+    (ExclusiveWriter) of such a block takes its replicas instead of calling
+    PutStart, so a lend's load starts without waiting for the allocation.
+
+    The scheduler sends the list (LMCache chunk hashes) whenever it changes.
+    A background thread allocates what is new on it, PREALLOC_BATCH blocks at
+    a time, revokes what left it and renews what is older than
+    PREALLOC_TTL_S. A block being allocated or revoked is busy and take()
+    waits for it: a second PutStart of a key while the first is open finds
+    the object and reports it stored, so the two paths must never race.
+
+    The list that comes with a step no longer names the blocks that step
+    lends or demotes: the worker hands it over after their take().
+    """
+
+    def __init__(self, engine) -> None:
+        self._engine = engine
+        self._layers = engine.num_layers
+        self._chunk = engine.config.chunk_size
+        self._nbytes = engine.gpu_connector.value_bytes(self._chunk)
+        # Chunk hash -> (its per-layer keys, their replica addresses, when).
+        self._have: dict[int, tuple[list[str], list[int], float]] = {}
+        self._busy: set[int] = set()
+        self._want: Optional[list[int]] = None
+        self._last: list[int] = []
+        self._cv = threading.Condition()
+        self.stats: Counter = Counter()
+        self._thread = threading.Thread(
+            target=self._loop, name="kvpilot-prealloc", daemon=True
+        )
+        self._thread.start()
+
+    def want(self, hashes: list) -> None:
+        """The blocks to keep replicas for (forward thread: only queued).
+
+        Args:
+            hashes: LMCache chunk hashes, the next to leave HBM first.
+        """
+        with self._cv:
+            self._want = [int(h) for h in hashes]
+            self._cv.notify_all()
+
+    def take(self, hashes: list) -> dict[int, tuple[list[str], list[int]]]:
+        """Hand over the replicas of those of `hashes` that have them; the
+        caller writes and PutEnds them. Waits while any of `hashes` is being
+        allocated or revoked.
+
+        Args:
+            hashes: LMCache chunk hashes.
+
+        Returns:
+            Chunk hash -> its per-layer Mooncake keys and replica addresses,
+            for the hashes that had them.
+        """
+        hs = [int(h) for h in hashes]
+        with self._cv:
+            while any(h in self._busy for h in hs):
+                self._cv.wait()
+            out = {}
+            for h in hs:
+                entry = self._have.pop(h, None)
+                if entry is not None:
+                    out[h] = (entry[0], entry[1])
+            if out:
+                # Until the next list: not to be allocated again.
+                self._last = [h for h in self._last if h not in out]
+            self.stats["taken"] += len(out)
+            self.stats["missed"] += len(hs) - len(out)
+        return out
+
+    def _loop(self) -> None:
+        while True:
+            with self._cv:
+                self._cv.wait_for(lambda: self._want is not None, timeout=PREALLOC_TTL_S / 2)
+                if self._want is not None:
+                    self._last, self._want = self._want, None
+                now = time.monotonic()
+                keep = set(self._last)
+                drop = {
+                    h: self._have.pop(h) for h in list(self._have)
+                    if h not in keep or now - self._have[h][2] > PREALLOC_TTL_S
+                }
+                self._busy.update(drop)
+            backend = _remote_backend(self._engine)
+            if drop:
+                try:
+                    backend.kvpilot_put_revoke([k for names, _, _ in drop.values() for k in names])
+                    self.stats["revoked"] += len(drop)
+                except Exception:
+                    logger.exception("KVPilot prealloc: revoking %d blocks failed", len(drop))
+                with self._cv:
+                    self._busy.difference_update(drop)
+                    self._cv.notify_all()
+            # A newer list ends the pass; a block not allocated in full waits
+            # for the next one.
+            while True:
+                with self._cv:
+                    if self._want is not None:
+                        break
+                    batch = [h for h in self._last if h not in self._have][:PREALLOC_BATCH]
+                    if not batch:
+                        break
+                    self._busy.update(batch)
+                got: dict[int, tuple[list[str], list[int]]] = {}
+                try:
+                    got = self._allocate(backend, batch)
+                except Exception:
+                    logger.exception("KVPilot prealloc of %d blocks failed", len(batch))
+                with self._cv:
+                    self._busy.difference_update(batch)
+                    now = time.monotonic()
+                    for h, (names, addrs) in got.items():
+                        self._have[h] = (names, addrs, now)
+                    self._cv.notify_all()
+                if len(got) < len(batch):
+                    break
+
+    def _allocate(self, backend, hashes: list[int]) -> dict[int, tuple[list[str], list[int]]]:
+        """PutStart every layer of these chunks; a chunk not allocated in
+        full (stored already, or no room) gives its replicas back."""
+        L = self._layers
+        _, names = _chunk_names(self._engine, hashes, self._chunk)
+        flat = [k for row in names for k in row]
+        addrs = backend.kvpilot_put_start_local(flat, [self._nbytes] * len(flat))
+        if len(addrs) != len(flat):
+            raise RuntimeError("KVPilot prealloc: PutStart failed")
+        out, partial = {}, []
+        for c, h in enumerate(hashes):
+            row = list(addrs[c * L : (c + 1) * L])
+            if all(row):
+                out[h] = (names[c], row)
+            else:
+                partial += [k for k, a in zip(names[c], row) if a]
+                self.stats["incomplete"] += 1
+        if partial:
+            backend.kvpilot_put_revoke(partial)
+        self.stats["allocated"] += len(out)
+        return out
+
+
 @dataclass
 class Eviction:
     """HBM blocks lent to one request's load, on their way to DRAM.
@@ -120,6 +270,7 @@ class Eviction:
     groups: list
     penalties: list[float]
     put_ms: float
+    prealloc: int = 0
     done: Optional[torch.cuda.Event] = None
 
 
@@ -127,8 +278,9 @@ class Evictor:
     """Writes the KV of HBM blocks the scheduler lent to a load, for one TP
     rank (exclusive-penalty-reqwise-unblocking)."""
 
-    def __init__(self, engine) -> None:
+    def __init__(self, engine, pool: Optional[Prealloc] = None) -> None:
         self._engine = engine
+        self._pool = pool
         self._layers = engine.num_layers
         self._chunk = engine.config.chunk_size
         self._nbytes = engine.gpu_connector.value_bytes(self._chunk)
@@ -150,15 +302,33 @@ class Evictor:
             RuntimeError: No DRAM room for a value (DRAM keeps room for
                 this). A value still stored is skipped: a copy the master
                 would not remove while it was being offloaded.
+
+        Blocks with preallocated replicas (Prealloc) use them and their keys;
+        only the others are named and allocated here.
         """
         t0 = time.perf_counter()
         backend = _remote_backend(self._engine)
-        keys, names = _chunk_names(self._engine, evict["hashes"], self._chunk)
-        n = len(names)
-        flat = [names[c][l] for l in range(self._layers) for c in range(n)]
-        addrs = backend.kvpilot_put_start_local(flat, [self._nbytes] * len(flat))
-        if len(addrs) != len(flat):
-            raise RuntimeError(f"KVPilot evict req={req_id}: PutStart failed")
+        L = self._layers
+        hashes = evict["hashes"]
+        n = len(hashes)
+        pre = self._pool.take(hashes) if self._pool is not None else {}
+        names: list = [None] * n
+        rows: list = [None] * n
+        for c, h in enumerate(hashes):
+            if int(h) in pre:
+                names[c], rows[c] = pre[int(h)]
+        todo = [c for c in range(n) if rows[c] is None]
+        if todo:
+            _, todo_names = _chunk_names(self._engine, [hashes[c] for c in todo], self._chunk)
+            ask = [k for row in todo_names for k in row]
+            got = backend.kvpilot_put_start_local(ask, [self._nbytes] * len(ask))
+            if len(got) != len(ask):
+                raise RuntimeError(f"KVPilot evict req={req_id}: PutStart failed")
+            for j, c in enumerate(todo):
+                names[c] = todo_names[j]
+                rows[c] = list(got[j * L : (j + 1) * L])
+        flat = [names[c][l] for l in range(L) for c in range(n)]
+        addrs = [rows[c][l] for l in range(L) for c in range(n)]
         zero = [j for j, a in enumerate(addrs) if not a]
         if zero:
             exist = backend.kvpilot_exist([flat[j] for j in zero]) or [1] * len(zero)
@@ -175,9 +345,10 @@ class Evictor:
             ptrs=torch.tensor(addrs, dtype=torch.int64).view(self._layers, n),
             names=[k for k, a in zip(flat, addrs) if a],
             skipped=len(zero),
-            groups=[k.chunk_hash for k in keys],
+            groups=list(hashes),
             penalties=list(evict["dram_pen"]),
             put_ms=(time.perf_counter() - t0) * 1e3,
+            prealloc=len(pre),
         )
 
     def finish(self, ev: Eviction) -> None:
@@ -197,9 +368,9 @@ class Evictor:
             codes = backend.kvpilot_put_end(ev.names) or []
             logger.info(
                 "KVPilot exclusive evict req=%s blocks=%d values=%d skipped=%d "
-                "put_start_ms=%.1f copied_ms=%.1f failed=%d",
+                "put_start_ms=%.1f copied_ms=%.1f failed=%d prealloc=%d",
                 ev.req_id, n, len(ev.names), ev.skipped, ev.put_ms, copied,
-                sum(1 for c in codes if c != 0),
+                sum(1 for c in codes if c != 0), ev.prealloc,
             )
 
         self._finish.submit(run)
@@ -208,14 +379,18 @@ class Evictor:
 class ExclusiveWriter:
     """Runs exclusive-placement jobs for one TP rank."""
 
-    def __init__(self, engine, kvcaches: list[torch.Tensor]) -> None:
+    def __init__(self, engine, kvcaches: list[torch.Tensor],
+                 pool: Optional[Prealloc] = None) -> None:
         """
         Args:
             engine: This rank's LMCacheEngine (token database, Mooncake backend,
                 GPU connector for the value layout).
             kvcaches: vLLM's paged KV, one tensor per layer.
+            pool: Preallocated DRAM replicas a write to DRAM takes first, and
+                a write to SSD gives back (they would leave the key open).
         """
         self._engine = engine
+        self._pool = pool
         gc = engine.gpu_connector
         self._fmt, self._kvcaches = normalize_kv_and_discover_format(
             kvcaches, EngineType.VLLM, layout_hints=getattr(gc, "layout_hints", None)
@@ -244,7 +419,12 @@ class ExclusiveWriter:
         )
 
     def submit(self, job: dict) -> None:
-        """Queue a job (see vllm/v1/core/kvpilot_exclusive.py for its fields)."""
+        """Queue a job (see vllm/v1/core/kvpilot_exclusive.py for its fields).
+        Its blocks' preallocated replicas are taken now (forward thread),
+        before the step's new list reaches the pool."""
+        job["prealloc"] = {}
+        if self._pool is not None:
+            job["prealloc"] = self._pool.take([job["hashes"][i] for i in job["dram"] + job["ssd"]])
         self._jobs.put(job)
 
     def take_done(self) -> set[str]:
@@ -297,28 +477,36 @@ class ExclusiveWriter:
             # A DRAM group carries the exposed load its move to SSD adds (the
             # master demotes the smallest first).
             self._write(backend, "DRAM", job["dram"], keys, names, job["block_ids"],
-                        out, job["dram_pen"])
+                        out, job["dram_pen"], job["prealloc"])
         if job["ssd"]:
-            self._write_ssd(backend, job["ssd"], keys, names, job["block_ids"], out)
+            self._write_ssd(backend, job["ssd"], keys, names, job["block_ids"], out,
+                            job["prealloc"])
         logger.info(
             "KVPilot exclusive job=%s req=%s tier=%s drop=%d/%d dram=%d "
             "ssd=%d chunks written=%d values=%d skipped=%d failed=%d retries=%d "
-            "no_room=%d ms=%.1f",
+            "no_room=%d ms=%.1f prealloc=%d",
             job["id"], job["req"], job["tier"], out["drop_ok"], out["drop_values"],
             len(job["dram"]), len(job["ssd"]), out["chunks"],
             out["values"],
             out["skipped"], out["failed"], out["retries"], out["no_room"],
-            (time.perf_counter() - t0) * 1e3,
+            (time.perf_counter() - t0) * 1e3, out["prealloc"],
         )
 
-    def _write(self, backend, tier, idx, keys, names, block_ids, out, pens) -> None:
+    def _write(self, backend, tier, idx, keys, names, block_ids, out, pens, pre) -> None:
         L = self._layers
         kvpilot_placement.set_groups(
             backend, [keys[i].chunk_hash for i in idx], [tier] * len(idx), pens
         )
+        rows = [pre[int(keys[i].chunk_hash)][1] if int(keys[i].chunk_hash) in pre else None
+                for i in idx]
+        out["prealloc"] += sum(1 for r in rows if r is not None)
+        todo = [c for c in range(len(idx)) if rows[c] is None]
+        got = (self._allocate(backend, [names[idx[c]][l] for c in todo for l in range(L)], out)
+               if todo else [])
+        for j, c in enumerate(todo):
+            rows[c] = got[j * L : (j + 1) * L]
         flat = [names[i][l] for i in idx for l in range(L)]
-        addrs = self._allocate(backend, flat, out)
-        rows = [addrs[c * L : (c + 1) * L] for c in range(len(idx))]
+        addrs = [a for row in rows for a in row]
         keep = [c for c in range(len(idx)) if any(rows[c])]
         out["skipped"] += len(idx) - len(keep)
         started = [flat[j] for j, a in enumerate(addrs) if a]
@@ -334,12 +522,15 @@ class ExclusiveWriter:
         out["values"] += len(started)
         out["failed"] += sum(1 for c in codes if c != 0)
 
-    def _write_ssd(self, backend, idx, keys, names, block_ids, out) -> None:
+    def _write_ssd(self, backend, idx, keys, names, block_ids, out, pre) -> None:
         L = self._layers
         kvpilot_placement.set_groups(
             backend, [keys[i].chunk_hash for i in idx], ["SSD"] * len(idx),
             [0.0] * len(idx),
         )
+        given = [names[i][l] for i in idx if int(keys[i].chunk_hash) in pre for l in range(L)]
+        if given:
+            backend.kvpilot_put_revoke(given)
         flat = [names[i][l] for i in idx for l in range(L)]
         exist = backend.kvpilot_exist(flat)
         todo = [c for c in range(len(idx)) if not all(exist[c * L : (c + 1) * L])]

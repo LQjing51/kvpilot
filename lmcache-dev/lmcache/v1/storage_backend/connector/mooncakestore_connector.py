@@ -952,6 +952,29 @@ class MooncakestoreConnector(RemoteConnector):
         """
         return int(self.store.batch_set_group_placement(groups, tiers, penalties_ms))
 
+    def kvpilot_memory_resident(self, keys: List[str]) -> List[int]:
+        """Per key 1 if it has a complete memory replica on any client, else 0
+        (one master RPC; the pins the query takes are dropped again).
+
+        Args:
+            keys: Mooncake key strings.
+
+        Returns:
+            One flag per key.
+        """
+        replica_map = self.store.batch_get_replica_desc(keys)
+        out = [
+            int(
+                any(
+                    r.status == self.complete_replica_status and r.is_memory_replica()
+                    for r in replica_map.get(k, [])
+                )
+            )
+            for k in keys
+        ]
+        self.batch_unpin_memory_replicas(keys)
+        return out
+
     def batched_replica_location(self, keys: List[CacheEngineKey]) -> list:
         # Same-host peers' shm replicas come back rewritten to our own
         # endpoint, so comparing hosts covers both them and our own segment.

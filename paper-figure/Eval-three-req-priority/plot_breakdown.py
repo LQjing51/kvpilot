@@ -55,7 +55,7 @@ for x, name in enumerate(res):
     ax.bar(x, r["e2e"] - r["stall"], 0.8, color=COMPUTE, edgecolor="white")
     ax.bar(x, r["stall"], 0.8, bottom=r["e2e"] - r["stall"], color=WAIT, edgecolor="white")
     ax.annotate(f"{100 * r['stall'] / r['e2e']:.0f}%", (x, r["e2e"]), xytext=(0, 1.5),
-                textcoords="offset points", ha="center", va="bottom", fontsize=6.5, color=WAIT)
+                textcoords="offset points", ha="center", va="bottom", fontsize=6.5, color=INK)
 ax.set_xticks(range(len(res)), list(res))
 ax.set_xlim(-0.55, len(res) - 0.45)
 ax.set_ylim(0, max(r["e2e"] for r in res.values()) * 1.12)

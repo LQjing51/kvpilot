@@ -3765,8 +3765,10 @@ TEST_F(MasterServiceTest, KvpEvictionTakesRequestTailFirst) {
 }
 
 TEST_F(MasterServiceTest, KvpInclusivePenaltyDropsSmallestPenaltyTail) {
-  // belady sends FAR - next use as the penalty and shares the order.
-  for (const char* placement : {"inclusive-penalty-reqwise", "belady"}) {
+  // belady sends FAR - next use as the penalty and shares the order, and so
+  // does cachedattention with FAR - arrival of a waiting request.
+  for (const char* placement :
+       {"inclusive-penalty-reqwise", "belady", "cachedattention"}) {
     SCOPED_TRACE(placement);
     // inclusive-penalty-reqwise: DRAM drops the request whose next turn loses
     // the least with its chunks on SSD first, from its tail, and deletes the

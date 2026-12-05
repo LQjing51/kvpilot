@@ -111,16 +111,23 @@ class TimeModel:
         if not dram and not ssd:
             return c0 + rest
         k = self._k
+        load = self.load_ms(dram, ssd)
         if ssd:
-            load = max(k["c_dram"] * (dram + ssd) + k["f_dram"],
-                       k["c_ssd"] * ssd + k["f_ssd"])
             first = k["g_dram"] * dram + k["g_ssd"] * ssd + k["h_ssd"]
         else:
-            load = k["c_dram"] * dram + k["f_dram"]
             first = k["g_dram"] * dram + k["h_dram"]
         w = k["omega"] * c0 + k["w0"]
         z = (load + k["F"] - c0 - first - k["k"] * load) / w
         return c0 + first + k["k"] * load + w * _softplus(z) + rest
+
+    def load_ms(self, dram: float, ssd: float) -> float:
+        """The load's own time (ms), hidden by the compute or not, with
+        `dram` / `ssd` prefix tokens read from DRAM / SSD."""
+        k = self._k
+        if ssd:
+            return max(k["c_dram"] * (dram + ssd) + k["f_dram"],
+                       k["c_ssd"] * ssd + k["f_ssd"])
+        return k["c_dram"] * dram + k["f_dram"] if dram else 0.0
 
     def times(self, p: float, s: float) -> tuple[float, float, float]:
         """(HBM, DRAM, SSD) prefill ms with the whole prefix in that tier."""

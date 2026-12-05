@@ -10,11 +10,13 @@
 |---|---|---|---|---|
 | 空（LRU 基线） | write-through：prefill 逐层写 DRAM，DRAM 全量 offload 到 SSD | 上游空闲队列（FIFO） | 按 chunk 组整组删内存副本，最后释放它的请求旧的先走 | load-through 进 DRAM |
 | `belady` | 同 LRU | 下次被用到最晚的块先走（不再用到的最先），下次用到的行号从回放的 trace 离线算 | 同样按下次用到的行号，整组删内存副本 | 同 LRU |
+| `cachedattention` | 同 LRU | 排队请求（到达、还没释放块）prompt 里的块排最后，排队请求之间后到的先走；其余同 LRU 的释放顺序 | 同样两档，整组删内存副本 | 同 LRU；另外排在别的 prefill 后面的请求，它只在 SSD 上的 chunk 在等待期间预取进 DRAM |
 | `inclusive-safe-reqwise` | 同 LRU | 按下一轮的 safe tier 分档：没 hash 的空块最先，没有下一轮 1 < SSD 2 < DRAM 3 < HBM 4 = 判据未到 4；档内按释放顺序（FIFO） | 同样分档（判据未到算 HBM），档内按最后释放它的请求（旧的先），整组删内存副本 | 同 LRU |
 | `inclusive-penalty-reqwise` | 同 LRU | 按请求的 HBM → DRAM penalty 从小到大：没有下一轮 0，判据未到排最后；同值按释放顺序 | 按请求的 DRAM → SSD penalty 从小到大（没收到判据的算 ∞），整组删内存副本 | 同 LRU |
 | `exclusive-penalty-reqwise` | write-back + direct move：HBM / DRAM 里每块只存一份，放在下一轮需要的那一层；SSD 副本写过就留着（块提到上层也不删）；没有下一轮不写 | 判据未到的块 pin 住、不进空闲队列；留在 HBM 的块排在空闲队列最后，新请求放不下时按 penalty 写到 DRAM 再复用 | 只放判据 DRAM 的组；超水位时按 penalty 下沉，已有 SSD 副本的只删内存副本，其余写到 SSD | 不 load-through（会多一份） |
 | `exclusive-penalty-reqwise-unblocking` | 同 exclusive | 同 exclusive，但新请求不等下沉：空闲块（含一个 prefill chunk 的预留，每次判据和分配后在后台补）不够时，从 held 块里借给要加载的 prefix，旧 KV 在这次加载里先写到 DRAM | 同 exclusive（水位 0.9 留的约 218K token 空闲够借块写回） | 同 exclusive |
 | `exclusive-penalty-blockwise-unblocking` | 同 exclusive，但按块放：一轮的 prompt 头部 HBM、中间 DRAM、尾部 SSD，块数由时间模型定 | 同 unblocking，按块 penalty（下沉一层使下一轮 TTFT 期望增加多少），每个请求只能踢它最后一个 HBM 块 | 同 exclusive，组 penalty 换成按块的 | 同 exclusive |
+| `exclusive-penalty-blockwise-unblocking-noevict` | 同 blockwise，但判据到达时按三层剩下的空间选布局，不为放置踢别人；没有下一轮的块 DRAM 副本直接删 | 同 blockwise | 同 blockwise | 同 exclusive |
 
 **所有策略在 HBM 和 DRAM 都从请求尾部往前踢**，所以一轮的 prompt 留下的总是 HBM 一段、DRAM 一段、SSD 一段，命中按
 HBM → DRAM → SSD 连续读，不会出现 DRAM 中间夹着 SSD 的情况。见下文「从尾部往前踢」。
@@ -49,7 +51,16 @@ HBM → DRAM → SSD 连续读，不会出现 DRAM 中间夹着 SSD 的情况。
 | `KVPILOT_SSD_OFFLOAD_PATH` | 空 | Mooncake SSD offload 目录（空 = 关），见下文「L4」 |
 | `KVPILOT_SSD_READ_GIBPS` | 空 | SSD loader 读带宽限速（模拟慢盘） |
 | `KVPILOT_LOAD_STALL` / `GET_HBM_POOL_DISTRIBUTION` | `true` / `false` | 观测，见 [observability.md](observability.md) |
-| `MOONCAKE_EVICTION_HIGH_WATERMARK` | `0.9` | `dynamo_script.sh` 传给 mooncake_master，所有策略同一个默认值（每 rank 100 GiB、TP2 时 0.9 留约 218K token 空闲） |
+| `MOONCAKE_EVICTION_HIGH_WATERMARK` | `0.9` | `dynamo_script.sh` 传给 mooncake_master，所有策略同一个默认值（每 rank 100 GiB、TP2 时 0.9 留约 218K token 空闲）；同时 export 给 worker，no-evict 按它算 DRAM 剩多少 |
+| `KVPILOT_MOONCAKE_METRICS` | `http://127.0.0.1:9005/metrics` | `dynamo_script.sh` 设（master 的 `-metrics_port 9005`）：no-evict 的 P 从这里读 master 的 DRAM 占用（`master_allocated_bytes` / `master_total_capacity_bytes`），其余策略不读 |
+| `KVPILOT_BLOCKWISE_LAYOUT` | `minhbm` | 只用于 `exclusive-penalty-blockwise-unblocking`，消融（`paper-figure/Eval-EXP-ablation`）用：`maxhbm` 换成同一目标下 HBM 最多的布局（不放 DRAM：HBM 最少、其余全放 SSD 仍 safe，`kvpilot_blockwise.place_maxhbm`），`minhbm` 是 `place` |
+| `KVPILOT_EXCL_BLOCKING` | `0` | 只用于 `exclusive-penalty-blockwise-unblocking`，消融用：`1` 不留预留、不借块，准入要整条 prompt 放得下，不够就下沉 held 块等写回（同 `exclusive-penalty-reqwise`）。没有预留，长 prompt 后面的 chunk 可能分不到块，vLLM 就会抢占（混合模型 HBM 小，常见）；被抢占的请求还没结束，`kv_cache_manager.free` 不把它交给 `track`（交了会和它恢复后结束时的那次重复，`Claims` 里留下失效的 owner）。run_ab 的 `exclbm` = maxhbm，`exclbmb` = maxhbm + blocking；消融的固定 suffix 判据表用 `make_model_table.py --fixed-suffix mean\|p<k>`，run_ab 用 `AB_TABLE` 指过去 |
+| `KVPILOT_EXCL_PREALLOC_BLOCKS` | `0`（关） | unblocking（缺块做法 `lend`）：worker 提前给接下来最先被借走 / 下沉的这么多块 held 块申请好 DRAM 副本，借块时不在 forward 线程上 PutStart，见下文「借块的副本预申请」 |
+| `KVPILOT_EXCL_SHORTFALL` | `lend` | 只对 `exclusive-penalty-reqwise-unblocking`：分配缺 HBM 时怎么办，`lend` / `wait` / `drop`，见下文「缺块时的三种做法」。只有 vLLM 读，设给别的策略启动报错 |
+| `KVPILOT_CA_PREFETCH_GIB` | 无 | `cachedattention` 必填（`run_ab.sh` 默认每 rank 水位以下全部 DRAM，即 `DRAM_GIB` × 水位）：每个 prefill rank 给「已预取、还没被调度」的请求占用的 DRAM 上限，即论文的 \(C_{mem}\)，见下文「cachedattention」。和 `KVPILOT_SSD_READ_GIBPS` 不能同时设（预取的读不受它限速），启动报错 |
+| `KVPILOT_CA_PREFETCH_YIELD` | `1` | 只对 `cachedattention`：`1` 前台的 SSD 加载还有读没完成时，预取每批之前等它读完（关键路径优先），`0` 不等，两边同时读、分盘的带宽（论文没规定，对照用） |
+| `KVPILOT_STRATA` | `0` | `1`：Strata 基线（见下文「strata」）。`KVPILOT_PLACEMENT` 必须不设（放置是 LRU），同时要 `KVPILOT_CA_PREFETCH_GIB`；P 要放开 `--max-num-seqs`（`run_ab.sh` 的 `STRATA_MAX_SEQS`，默认 32） |
+| `KVPILOT_STRATA_R` | 无 | `KVPILOT_STRATA=1` 时必填：Algorithm 1 的 R（`run_ab.sh` 默认 30；`inf` 不推迟任何请求，即 FCFS batching） |
 
 - `MOONCAKE_PRELOAD_EXPECTED_ENGINES` 由 `NUM_PREFILL_WORKERS` 推出。
 - 以前是开关、现在固定的：prelookup（`_lookup_views`）、Mooncake 零拷贝三件套（CPU backend / local HBM / shm
@@ -70,21 +81,27 @@ HBM → DRAM → SSD 连续读，不会出现 DRAM 中间夹着 SSD 的情况。
 | | `kvpilot_states.py` | 混合模型：每个 session 最新一轮结尾的线性注意力状态留在 HBM（`StatePins`），见下文「混合模型」 |
 | | `kvpilot_blockwise.py` | 由时间模型和 suffix 分布定层和 penalty：按块（`place`、`hbm_penalty` / `dram_penalties`），按请求（`reqwise`） |
 | | `kvpilot_lru.py` | LRU：不放置，只把释放顺序发给 master |
+| | `kvpilot_cachedattention.py` | CachedAttention：登记排队请求（`arrive` / `wait`）、按排队给 HBM 空闲队列和 master 组定键（`track`）、派发预取的后台线程 |
+| | `kvpilot_strata.py` | Strata：继承 CachedAttention 的到达登记和预取派发（不定键），Algorithm 1 重排等待队列（`reorder`） |
+| vLLM `vllm/v1/engine/` | `core.py` | 输入线程收到请求就交给 CachedAttention（`arrive`），不等主循环取到 |
 | | `kvpilot_signal.py` | D 侧判据：查表 / 在线预测、请求 id 解析 |
 | | `kv_cache_utils.py` | `FreeKVCacheClassQueue`：按 (档位, 释放序号) 的索引堆（`csrc/kvpilot_heap.cpp`，首次使用时 JIT 编译，失败退回 Python）；exclusive 的 held 块（`hold`，块上 `kvp_held`）排在最后、不计入空闲；`lend` 把借出的 held 块放到最前 |
 | | `single_type_kv_cache_manager.py` | 准入时 prefix 命中 held 块不占空闲额度（`_get_num_evictable_blocks`） |
 | | `block_pool.py` | 设了策略时换成档位队列 |
 | | `kv_cache_manager.py` | 建策略对象；`free()` 之后 `track`；`allocate_slots` 失败时记下差多少块（`kvpilot_shortfall`）；`kvpilot_admission_blocks`（准入要的块数，unblocking 据此算借多少） |
-| | `sched/scheduler.py` | unblocking 分配前先 `lend`、准入后 `keep_reserve`；分配失败时 `demote`；`kvpilot_apply_placement`；exclusive job 完成（`kvx-N`）；记每个请求等 HBM 的时间（`blocked=`） |
+| | `sched/scheduler.py` | unblocking 分配前先 `lend`、准入后 `keep_reserve`；分配失败时 `demote`；`kvpilot_apply_placement`；exclusive job 完成（`kvx-N`）；记每个请求等 HBM 的时间（`blocked=`）；CachedAttention 在 `add_request` 时 `wait` |
 | | `kvpilot_hbm_snapshot.py` / `kvpilot_load_stall.py` | 观测 |
 | dynamo | `components/src/dynamo/vllm/kvpilot.py` | D 侧 reporter |
 | | `components/src/dynamo/vllm/handlers.py` | P 侧 `kvpilot_feedback` endpoint |
 | LMCache | `lmcache/v1/kvpilot_placement.py` | 策略、下发组档位（`set_groups`）、释放顺序（`set_order`） |
 | | `lmcache/integration/vllm/vllm_v1_adapter.py` | 释放顺序经 connector metadata（`kvx_order`）带到 rank 0 worker，后台线程发给 master |
 | | `lmcache/v1/kvpilot_exclusive.py` | exclusive 的 worker 侧写 / 删；unblocking 的 `Evictor`（借出块的 PutStart、PutEnd） |
+| | `lmcache/v1/kvpilot_cachedattention.py` | CachedAttention 的 worker 侧预取（`SsdPrefetcher`）：按到达顺序把排队请求只在 SSD 上的 value 读进 DRAM，被 lookup 取消；Strata 下也开（`strata()`） |
+| | `lmcache/v1/cache_engine.py` 的 `retrieve_layers_batch`、adapter 的 `_start_load_batch` | Strata：一步里多个要加载的请求拼成一次逐层加载 |
+| | `csrc/ssd_prefetch.h` | `SsdPrefetchReader`：O_DIRECT 把 bucket 里的 value 读进 DRAM 副本（头文件，`pybind.cpp` 引入，编译列表不变） |
 | | `lmcache/v1/gpu_connector/gpu_connectors.py` | `start_evict`：在 evict stream 上把借出块的旧 KV 拷到 DRAM；`start_layers(_ssd)` 的 `evict_events` |
 | | `csrc/mem_kernels.cu`、`ssd_loader.cu` | C++ `LayerEvictor`（逐层 gather + 批量 D2H + event）；两个 loader 每层 scatter 前等对应 event |
-| | `lmcache/v1/lookup_client/lmcache_lookup_client.py` | 记每个请求的 chunk hash；把组档位转发到 rank 0 lookup server |
+| | `lmcache/v1/lookup_client/lmcache_lookup_client.py` | 记每个请求的 chunk hash；把组档位转发到 rank 0 lookup server；CachedAttention 的预取发给每个 rank（`PREFETCH_MARKER`）；发送加锁（CachedAttention 从后台线程发） |
 | | `lmcache/v1/cache_engine.py` | prelookup、load-through（代码和日志里仍叫 writeback） |
 | Mooncake | `mooncake-store/src/master_service.cpp` | 读 `KVPILOT_PLACEMENT`；组状态、`SetGroupPlacement`、`KvpBatchEvict`、exclusive 的 offload 与删除 |
 | | `storage_backend.cpp`、`file_storage.cpp`、`real_client.cpp` | `batch_remove_local_disk`：按 key 删本机 SSD 上的数据；`batch_offload_local`：把调用方主机内存里的值直接写成一个 bucket 并登记磁盘副本 |
@@ -107,8 +124,14 @@ decode 结束    dynamo kvpilot.py KvpilotReporter.report → kvpilot_signal 查
 
 - 只管**整块**的 prompt 块（block = LMCache chunk，512；混合模型 1536，见下文「混合模型」）：prompt 不足一块的请求
   P 不 track，D 也不回传。
-- 回放保证同一 session 的下一轮在上一轮返回后才发（`mooncake_trace_replay.py` 总是这样），所以判据一定在释放之后、
-  下一轮之前到达。到达时找不到等判据的 head 就直接报错。
+- 回放保证同一 session 的下一轮在上一轮返回后才发（`mooncake_trace_replay.py` 总是这样），所以判据一定在下一轮之前
+  到达，但可能早于释放：P 要等一步结束才处理「D 已拉完」的通知，D 拉完、解码 16 个 token 只要 ~140 ms，P 的一步
+  更长（成批时常见，batch=1 也偶尔）就会先收到判据。这时请求还在 `Scheduler.requests` 里，判据先暂存，
+  `_free_blocks` 释放、track 之后立刻应用（日志 `KVPilot placement applied ... (deferred)`）。已释放的请求找不到等
+  判据的 head 就直接报错。
+  - 修之前（2026-12-04 前的运行）判据丢失：head 一直等判据，整块 prompt 钉在 HBM 到运行结束；D 端回传报错截断了
+    这条请求的输出流，benchmark 记 `out=0/16`（TTFT 已测完，不受影响）。SWE Qwen3-30B RPM 300 上 batch=1 KVPilot
+    丢 2 次、开 batch 丢 5 次（最多钉住 239 块，HBM 的 10%）；按窗口比，钉住越多 TTFT 也没有变差，没重跑。
 - NIXL 预热请求（`discover_dynamo_workers.py`）的 id 第一段是 `ffffffff`，判据 tier 为 None。其余请求 id 第一段
   必须是 8 位行号，否则报错。
 - 日志：D `KVPilot signal remote_request_id=... tier=... time=[...]`（在线模式带 `label_misses=a/b`）；
@@ -142,6 +165,114 @@ reuse-probability 类淘汰（LRU 等）要逼近的上界 Belady MIN：和 LRU 
 - 请求释放时给它的整块 prompt 设键：HBM 空闲队列 −行号（小的先走，不再用到的 −FAR）；master 组 penalty FAR − 行号，
   用 inclusive-penalty 的排序（小的先删，`FAR` = 1e9）。被下一次使用的请求释放时再按之后的使用重设。
 - 两层都是请求内从尾部往前（同一请求的块下次用到的行号一般相同，共享的头部块用得更早，本来就后走）。
+- 模拟器另有 `beladyx`（只在 `sim_placement.py` 里，没有对应的 `KVPILOT_PLACEMENT`）：同样按下次使用淘汰，但 HBM / DRAM
+  单副本——HBM 踢出的块以后还用就挪进 DRAM、不用就丢，请求命中 DRAM 时块提回 HBM、DRAM 那份删掉，SSD 照样 write-through。
+  下沉不计时间，只用来看单副本下命中率的上界。
+
+## cachedattention
+
+CachedAttention（Gao et al., USENIX ATC '24）§3.3 的 scheduler-aware fetching / eviction：按推理的等待队列放 KV。它的
+其他部分不属于放置，或所有策略共用：逐层加载和异步写（§3.2，LMCache），截断（§3.4，我们的 prompt 都没超过上下文）。
+跨请求从 DRAM 预载进 HBM 的 read buffer 没做（P 一次一个请求，预载会和当前请求抢 PCIe、提前占 HBM 块）。写和 LRU
+一样（write-through、SSD 命中 load-through），不用判据（D 侧不发）。代码：vLLM `kvpilot_cachedattention.py`，LMCache
+`kvpilot_cachedattention.py`，`csrc/ssd_prefetch.h`。
+
+- **排队请求**：到达、还没释放块的请求，按到达顺序编号。论文有两个窗口，都按「几个排队请求」算：淘汰窗口
+  \((C_{mem} + C_{disk}) / S_{kv}\) 内的请求的 KV 不先淘汰，预取窗口 \(C_{mem} / S_{kv}\) 内的提前从磁盘读进内存
+  （\(S_{kv}\) 是一个会话的平均 KV 大小）。我们的 SSD 不会满，淘汰窗口就是整个队列。
+- **HBM**：排队请求 prompt 的整块，键 FAR − 持有它的排队请求里最小的编号（先到的最后走）；没有排队请求要的块键 0，
+  按释放顺序，同 LRU（`pending_key` 也是 0，抢占的请求释放的块同样按释放顺序）。请求进调度器（`add_request` →
+  `wait`）时，它在 HBM 的前缀命中块改键；之后释放的块在 `track` 里按当时的排队请求定键；请求释放时它不再排队，
+  为它保的块回到 0。论文里 HBM 只放正在跑的请求，这条是把同一规则用到所有臂都有的 vLLM HBM 前缀缓存上；模拟里
+  它的 HBM 命中和 LRU 一样。
+- **DRAM**：同样的数作为 chunk 组的 penalty 发给 master，用 inclusive-penalty 的排序（同 Belady：小的先删，每个请求
+  从尾部往前），没人要的组 penalty 0，即释放顺序。penalty 都由后台派发线程发（`track` 改的也交给它），scheduler 线程
+  不调 master；每次发的是发出那一刻的值，所以同一组最后发出的就是最新的。第一版在 `track` 里同步发，加上派发线程
+  持锁发送时 `wait` / `track` 要等它，SWE Qwen3-30B RPM 300 上每个请求在 prefill 之外多花约 7 ms（28 对 LRU 的 21 ms），
+  这个工作点离饱和很近，7 ms 就会放大成秒级的排队。
+- **预取**（论文的预取窗口）：
+  1. engine core 的输入线程一收到请求就登记（`arrive`），不等主循环取到它，所以 forward 期间到的请求在这次 forward
+     里就开始预取。
+  2. 后台线程算它的 LMCache chunk hash，先设好组 penalty，再经 lookup 通道（`PREFETCH_MARKER`）发给每个 TP rank 的
+     lookup server。只有到达时 P 上有请求在跑（`scheduler.running` 非空）才发；空闲时到的请求马上被调度，同 LRU。
+  3. worker 的 `SsdPrefetcher` 按到达顺序处理：一次 master 查询（lookup 用的 `batched_local_sources`，查完 unpin）
+     找出只在 SSD 上的 value，到第一个哪层都缺的 chunk 为止；每批 4 个 chunk：PutStart（给只有磁盘副本的对象加内存
+     副本）→ `SsdPrefetchReader` 用 O_DIRECT、64 个线程（同前台 loader）读进副本（不走 page cache，否则 2 TB 主机
+     内存会替 SSD 服务）→ PutEnd 交给单独的线程按序做，同时读下一批。第一版每批 2 个 chunk、16 个线程、PutEnd 同步，
+     读的时候每 rank 只有约 3 GiB/s，SWE Qwen3-30B RPM 300 上跟不上到达，只读到目标的 43%。
+  4. 每批之前：前台的 SSD 加载还有读没发出或在途（`SsdLayerwiseLoader.reading`）就等，读完就放行，不等这次 prefill
+     算完。第一版等到 forward 取走最后一层，SWE Qwen3-30B RPM 300 上让路的 128 s 里前台只读了 84 s 的盘。「已预取、还没被调度」的请求占用超过
+     `KVPILOT_CA_PREFETCH_GIB` 就等前面的请求被调度。
+  5. 请求被调度时它的 lookup（`LMCacheEngine.lookup`）取消剩下的预取；读到一半的那批落进 DRAM 时它已经从 SSD 读了。
+     lookup 早于预取到达（请求马上被调度）时，后到的预取直接丢掉（stats `late`）。
+- **窗口取值**：论文只给了 \(L_{pw} = C_{mem} / S_{kv}\)，没给 \(C_{mem}\) 的值。Mooncake 的淘汰水位（0.9）对应论文
+  「空闲内存低于阈值就往磁盘淘汰」的阈值，水位以上的 10% 对应它的主机内存 buffer，所以 \(C_{mem}\) 取水位以下全部。
+  模拟（Eval-EXP1-Final 的 18 个点）里一半和全部结果相同：预取受 SSD 带宽限制，已预取、还没被调度的最多约 315 块
+  （TraceLab Qwen3.6 RPM 240，水位以下 1290 块）。
+- **失败**：预取线程出错时记下，下一次 SSD / DRAM 加载（forward 线程）报错退出；scheduler 侧派发线程出错时，下一次
+  `wait` / `track` 报错。
+- 日志：P 启动 `KVPilot CachedAttention end states held by trace: ...`（混合模型同 LRU 按 trace 保留结尾状态）；随释放
+  最多 30 s 一行 `KVPilot cachedattention waiting=... hbm_keyed=... dram_kept=... stats={'prefetch': 发了预取的请求,
+  'idle': 到达时空闲的请求, 'wait_ms' / 'track_ms': scheduler 线程上的累计时间, 'hash_ms' / 'send_ms': 派发线程的}`；
+  每个 rank 每个预取的请求一行 `KVPilot CA prefetch req=... chunks= in_dram= ssd_chunks= read=（value 数） no_room=
+  stopped=（被取消） fg_wait_ms= query_ms= put_start_ms= read_ms= ms= stats={...}`。
+- 单测：vLLM `test_kvpilot_cachedattention.py`（真的 `FreeKVCacheClassQueue`），LMCache
+  `tests/v1/test_kvpilot_cachedattention.py`，Mooncake `KvpInclusivePenaltyDropsSmallestPenaltyTail`（含
+  `cachedattention`）。`SsdPrefetchReader` 在本机测过非对齐偏移、读到文件末尾、文件不存在、读过文件末尾。
+- 模拟：`sim_placement.py` 的 `ca`（只在开环、按到达时间发时有排队），对它偏乐观（预取用前台 loader 的读速，不让路，
+  没有 master 调用的开销）。
+- 真机（2026-12-03 至 12-04，Eval-EXP1-Final 的 18 个点）：平均 TTFT 对 LRU 最低档 −3.5%～+2.6%、最高档
+  −12.8%～−65.5%；Belady 17 个点更低，最高档只有 SWE Qwen3.8 RPM 300 CachedAttention 更低（563.6 对 591.1 ms，分不开）；
+  KVPilot 18 个点都最低。HBM 命中和 LRU 差不多，收益来自排队期间预取进 DRAM（最高档 DRAM 命中 25–60%）。
+  SWE Qwen3-30B RPM 300 上之前三版 1923.7（第一版）、1413.6（让路到 prefill 结束）、1692.5（不让路），现在 831.7 ms。
+  详见 [Eval-EXP1-Final README](../paper-figure/Eval-EXP1-Final/README.md)「CachedAttention」。
+
+## strata
+
+Strata（Xie et al., arXiv 2508.18572）放在 LRU 放置上（它的 HiRadixTree 按 LRU 淘汰），只做两件：§4.3.2 的
+balanced batch formation（Algorithm 1）和 §4.2.1 的存储预取。没做：GPU-assisted I/O（我们一个 value 是 512 token
+× 1 层、约 512 KiB，本来就是批量大块拷贝），delay hit / bundle hit（vLLM 分配块时就登记哈希，同一步后到的请求直接
+命中；回放里同一 session 的两轮不会同时排队），bubble filling（P 上没有 decode）。开关见上文「开关」，
+`run_ab.sh` 臂 `strata`。
+
+- **成批**：只有这一臂放开 `--max-num-seqs`（默认 32，token 预算仍是 8192），其余臂一次一个请求。
+- **Algorithm 1**（`StrataPlacement.reorder`，每步在 WAITING 循环之前）：RUNNING 里接着算的分块先占预算（只算
+  compute）；队首必进；其余按队列顺序，加入后整批「要加载的 token / 这一步要算的 token」超过 R 就推迟；批没满时按原
+  顺序补回推迟的；没选上的保持 FIFO 原序。compute 只数这一步算的 token，不含 prefix，即原文的定义。load 用块哈希
+  账本估：LRU 是 write-through、SSD 不会满，释放过的整块下层一定有，所以不调 lookup、不 pin 副本。
+- **R**：按原文 Figure 1 的做法从 LRU 臂日志标定（每条请求的 `gpu_stall / e2e` 对「加载 token / 新 token」），六个
+  子图都在 16–32 开始出现 stall，取 30；原文在 H200 / Qwen2.5-14B 上是 100。
+- **预取**：复用 CachedAttention 的到达登记、派发线程和 LMCache `SsdPrefetcher`；不改 HBM 键、不发 master
+  penalty。预取发出时这些 chunk 的释放顺序刷成最新（`flush` 在 scheduler 线程上调 `kvpilot_group_order`）：SGLang
+  的 LRU 把预取算一次访问；master 按释放顺序淘汰，不刷的话预取进 DRAM 的 chunk 正因为释放得早，会最先被删。
+- **整批加载**：一步里有多个请求要加载时，adapter 把它们的 prelookup plan 按层拼成一次 loader 调用
+  （`retrieve_layers_batch`）。C++ loader 一次只服务一个请求，逐个 `start` 会让后一个等前一个整段读完、全部露出。
+  SSD 写回表按列拼；晚到的表放进整批大小的全零表里自己那几列（`set_writeback` 只挂非零、还没开始读的项，可以分几次挂）。
+  只支持没有侧页的模型（Qwen3-30B），Qwen3.8 的侧页直接报错。
+- **正确性**（2026-12-03，Taiji-GPU-2）：3 个请求排在一个冷请求后面成一批，前缀分别从 DRAM、SSD、两者混合加载，和同一批
+  从 HBM 命中时的贪心输出逐字比较（每个 prompt 的前缀里埋一个 6 位数，问题在 suffix 里）。每个请求都答对自己的数；
+  除 1 个请求在两个续写版本间来回翻（HBM 命中重跑也翻，是 vLLM 的运行间不确定性），其余全部逐字一致。单测
+  `test_kvpilot_strata.py`。
+- 日志：P 启动 `KVPilot strata R=...`；最多 30 s 一行 `KVPilot strata waiting=... stored=... batch_sizes={每步新进批的请求数: 步数}
+  stats={'steps', 'batched', 'deferred', 'refilled', 'reordered', 'touched', 'prefetch', 'idle', ...}`；整批加载的请求
+  `KVPilot prelookup retrieve ... (batched N)`。`gpu_stall` 仍按请求记，成批时一步的等待会算到这一步每个有加载的请求上：
+  按请求求和会重复计，用 `paper-figure/Eval-EXP1-batch/exposed_load.py` 按合并加载分组去重后才能和别的臂比
+  （见 docs/observability.md）。命中按请求记，不受影响。
+- **真机**（2026-12-03，Taiji-GPU-2，SWE Qwen3-30B RPM 300，`paper-figure/Eval-EXP1-batch/raw/swe/q30/300/strata/`；
+  另外四臂是 Eval-EXP1-Final 的，同机重跑的 LRU 在 `lru-g2/`）。第 202 行起 1298 条，TTFT（ms）：
+
+  | | 均值 / p50 / p90 / p99 | prefill | 排队 | prompt token 从 HBM / DRAM / SSD |
+  |---|---|---|---|---|
+  | LRU（旧机器 / 同机） | 2408.5 / 2511.0 均值 | 172.8 / 173.5 | 2236 / 2338 | 22.0 / 0.0 / 73.5% |
+  | CachedAttention | 831.7 / 771.0 / 1536.8 / 2118.7 | 150.4 | 681 | 22.0 / 35.3 / 38.2% |
+  | Belady | 817.3 / 701.1 / 1642.6 / 2335.1 | 148.1 | 669 | 51.4 / 19.5 / 24.5% |
+  | KVPilot | 429.6 / 405.3 / 801.4 / 1178.4 | 128.3 | 301 | 23.2 / 57.1 / 15.3% |
+  | Strata | 652.1 / 652.0 / 1149.9 / 1626.9 | 425.6 | 227 | 22.0 / 10.1 / 63.4% |
+
+  - Algorithm 1 推迟了 80 次，全部在同一步补回：没有一个请求因为它晚跑。871 步里 248 步成批（最多 6 个新请求）。
+  - 收益来自成批：排队 227 ms，比 KVPilot 还短；代价是每个请求的 prefill 从 173 ms 拉长到 426 ms：同批的请求一起等整批
+    算完，而 LRU 放置下 63% 的 prompt token 从 SSD 读，几个请求的 SSD 加载叠在同一步里。
+  - 同机 LRU 和旧机器差 4%（prefill 只差 0.7 ms），这一点上机器可比。
 
 ## inclusive-penalty-reqwise
 
@@ -277,6 +408,12 @@ failed / no_room，留着 SSD 副本的块写 DRAM 全部分到了内存副本�
 - **长 prompt 的后续 chunk** 每一步再分配，用后台补回来的空闲块。分不到时不走 vLLM 的抢占（只有这一个请求在跑，
   抢占会丢掉它算好的部分、从头重算；释放块时 exclusive 还会把它当成结束的请求 pin 成一个等不到判据的 head），
   而是这一步先不调度它、也不准入新请求，等补回来下一步再算（`chunk_short`，stats `chunk_wait`）。
+- **混合模型的预留含状态块**：一个 chunk 除了 KV 块，每个状态组还要一个新状态块（mamba align 模式；两步前的那块到
+  第三个 chunk 才释放），所以预留 = 一个 chunk 的 KV 块 + 状态组数（`MambaSpec` 组；P 启动时的 `reserve=` 行：
+  Qwen3.8 8 + 4 = 12，Qwen3.6 FP8 6 + 3 = 9；Qwen3-30B 没有状态组，仍是 16）。2026-11-26 之前只算 KV：Qwen3.8 在 Eval-EXP1-new SWE RPM 60 的 blockwise 上，
+  一条 29K token 的冷 prompt 算完第一个 chunk 后，空闲补到 8 块就不再下沉，第二个 chunk 要的比 8 块多，前面的判据都已
+  到齐、没有别的东西会释放块，P 永久卡住（`Running: 1, Waiting: 8`，HBM 99.5%）。日志留在
+  `paper-figure/Eval-EXP1-new/raw-rpm/swe/q38/60/exclb-hang/`。
 - 第一版（2026-11-21 下面的真机结果）只在分配失败时才借：空闲块够时 prefix 直接从空闲池拿，平均每次准入加载 17 块，
   比预留还多，一次准入就把预留吃光；预留又只在判据到达时补，下一条请求连 2–5 块的 suffix 都分不到，被挡的 15 条里
   14 条是这样。
@@ -302,6 +439,37 @@ failed / no_room，留着 SSD 副本的块写 DRAM 全部分到了内存副本�
   `KVPilot exclusive evict req=... blocks=N values=N skipped=N put_start_ms=... copied_ms=... failed=N`。
 
 所有策略的 P 侧 `KVPilot prefill` 行末尾都有 `blocked=`：请求第一次分配失败到被准入的时间（不在 e2e 里，在 TTFT 里）。
+
+**缺块时的三种做法**（`KVPILOT_EXCL_SHORTFALL`，Eval-EXP3 的对照）：放置、预留（每步后台下沉补满一个 chunk）、准入只要
+「prefix + 第一个 chunk」都和 unblocking 一样，只差分配缺块时：
+
+| 取值 | 准入缺块 | 后续 chunk 缺块 | `run_ab.sh` 臂 |
+|---|---|---|---|
+| `lend`（默认） | 上面的借块：借来的块落在要加载的 prefix 上，旧 KV 在这次加载里写到 DRAM（换入换出流水） | 等预留补回 | `exclu` |
+| `wait` | 不借，按差额下沉 held 块到 DRAM，写完再准入（同 exclusive 的阻塞下沉） | 等预留补回 | `exclw` |
+| `drop` | 按 demote 的顺序直接释放差额的 held 块，不写到任何地方，下一轮重算（vLLM lazy CPU offload 超出已 offload 部分时的做法）；没加载的请求也这样腾 | 同样直接释放 | `exclr` |
+
+**借块的副本预申请**（`KVPILOT_EXCL_PREALLOC_BLOCKS=W`，默认关）：借块时 worker 要先给每个借出块的每一层 PutStart
+一个 DRAM 副本（`Evictor.prepare`，forward 线程，加载开始前），一块 48 个对象，约 0.25 ms，64K prefix 借 113 块时
+26–30 ms，全部露出（`paper-figure/Eval-EXP3-perreq`）。开了之后，scheduler 每次补预留后（每个判据、每次分配之后）
+按借块 / 下沉的顺序取前 W 块 held 块，名单变了就随下一步的 metadata（`kvx_prealloc`）发给每个 worker。只在快缺块时
+保有名单：空闲块少于「预留 + W」开始，多于「预留 + 2W」发空名单、池子全部撤销——HBM 有富余时不会借块，副本只会
+在 master 和 worker 上来回申请撤销（Eval-EXP-ablation 的 Qwen3-30B RPM 180，minHBM 下空闲块始终 ≥ 967，一块没借，
+名单却改了 470 次）。空闲时
+（上一个请求的信号把它的块变成 held、改了名单，下一个请求还没来）没有下一步，engine 为此空跑一步（`needs_step`，
+和在途 job 一样），否则名单要和下一个请求的借块坐同一步才到，池子来不及申请。worker 的
+`Prealloc`（`lmcache/v1/kvpilot_exclusive.py`）在后台线程给名单上新的块 PutStart（每批 16 块）、给离开名单的
+PutRevoke，超过 5 min 的撤销后重新申请（master 10 min 后回收未完成的 put；30 s 后别的 PutStart 可以顶掉它，但
+所有路径都先从池子拿，不会有第二次 PutStart）。借块（`Evictor`）和
+写到 DRAM 的 job（`ExclusiveWriter`，补预留的下沉取的正是这些块）先拿池子里的副本（借块连 Mooncake key 名一起拿，不再按块重算），拿不到的才自己 PutStart；写到
+SSD 的 job 先把池子里这些块的副本撤销。正在申请 / 撤销的块，拿的一方等它做完（最多一批）：同一个 key 第二次
+PutStart 会被当成已存而跳过，写出就丢了。**顺序**：借块那一步补预留后发出的新名单已经不含借走 / 下沉的块，和借块
+坐同一步的 metadata；worker 必须先让这一步的借块（`start_load_kv` 里的 `Evictor.prepare`）和写 job（`submit` 时在
+forward 线程上同步拿）拿走副本，最后才把新名单交给池子（`_kvx_want`），否则池子先把它们当离开名单的撤销了。代价是 W 块的 DRAM 一直被占着（Qwen3-30B TP2 每块每 rank 24 MiB）。日志：`KVPilot exclusive evict ...
+prealloc=N`（N 块用了预申请的副本）、job 行末 `prealloc=N`，P 启动行 `reserve=... prealloc=W blocks`。
+
+`drop` 全有或全无：held 块不够差额就一块不放，等判据（stats `drop_no_fit`）。stats 多 `drop_reqs` / `dropped`；
+P 启动行 `KVPilot exclusive unblocking: reserve=16 blocks shortfall=<取值>`。
 
 **真机结果**（第一版：分配失败才借、DRAM 留 1M token；2026-11-21，`swe_hbm1to2_budget220.jsonl` 6026 条，HBM-safe token 占 28%；1P1D、**HBM 1500 块**（默认
 2361 块时按离线估计 HBM 不会满）、DRAM 每 rank 100 GiB、`-p 1` 首 token 放行；两臂各一次，日志 GPU 上
@@ -374,8 +542,11 @@ HBM，接着 d 块 DRAM，尾部 x 块 SSD（`kvpilot_blockwise.py`，时间模�
     p90 8–10%（旧模型 7.6–7.9% / 13–21%，整体高估约 6%）。混合加载用 max 而不是相加：有 SSD 时实测加载时间和
     max 形式差中位约 ±1%，相加高估 17–30%。剩下的误差主要在 suffix 很短（≤ 64）、prefix 很长的小请求上。
 - **放置**：在 suffix 分布的 95% 分位点上 safe（取分布里满足 P(S ≥ s) ≥ 95% 的最大的 s，不插值；查表时就是那一个值），
-  safe 即 (e2e − C) / C < `thresh`（常数 0.05）。先取最少的 HBM 块（其余全放 DRAM 时 safe），再在这个 HBM 数下取
-  最多的 SSD 块。stats `placed_hbm/dram/ssd`。
+  safe 即 (e2e − C) / C < `thresh`。先取最少的 HBM 块（其余全放 DRAM 时 safe），再在这个 HBM 数下取
+  最多的 SSD 块。stats `placed_hbm/dram/ssd`。`thresh` **只来自系数文件**（`KVPILOT_TIME_COEFFS_PATH` 的 `thresh` 字段，
+  Figure3 的几份都是 0.05），没有环境变量覆盖；判据表（`make_model_table.py`）的 tier 也按它定。要换阈值就复制一份
+  系数文件改这个字段，运行和判据表都指向它（`paper-figure/Eval-EXP1-new/coeffs_<model>_t1.json`，1%）。模拟器里
+  设 `M.thresh` 不会传到真机：2026-11-25 Eval-EXP1-new 模拟按 1%、真机按 5% 跑，blockwise 比模拟慢了 2–3 ms。
 - **块 penalty** = 这一块下沉一层后下一轮 TTFT 的期望增加（对整个 suffix 分布取期望），算的时候它后面同层的块已经
   下沉了：HBM 的最后一块是 E(d+1, x) − E(d, x)；DRAM 第 j 个（从尾数）是 E(d−j, x+j) − E(d−j+1, x+j−1)。一个请求内
   从尾往头不减。
@@ -409,6 +580,43 @@ HBM，接着 d 块 DRAM，尾部 x 块 SSD（`kvpilot_blockwise.py`，时间模�
   没有请求要用。
 - 两边还差着别的：exclusive 用的是 D 回传的实测 tier，blockwise 用时间模型；rf1 没有请求内从尾部往前踢。按块和按请求
   的单独差别要用新代码（tier 也来自时间模型）重跑 exclusive 才能分开。
+
+## exclusive-penalty-blockwise-unblocking-noevict
+
+blockwise 的判据先按「最低能 safe 的层」放，放不下由各层自己踢（DRAM 满了 master 按 penalty 沉到 SSD）。no-evict
+只改判据这一步：按三层**剩下的空间**选布局，不为放置去踢别人；放置之后的 eviction（借块、补预留、master 每次溢出时
+踢「超出部分 + DRAM 的十分之一」）同 blockwise。`run_ab.sh` 臂 `exclnd`。
+
+- **布局**（`kvpilot_blockwise.fit`）：HBM 最多放到放完后还空 `_NOEVICT_HBM_FREE`（128）块（这一轮的块本来就 pin 在
+  HBM，往下放的会腾出来）；DRAM 最多放 master 水位以下的空闲块，减去已发出、还没写完的 DRAM 写，加上这个会话已经在
+  DRAM 的块；SSD 不限。在这些上限内有 safe 的布局就取最低的（同 `place`：HBM 最少，再取 SSD 最多），空间够时就是
+  blockwise 的布局；没有 safe 的就取露出最少的，一样时 HBM 最少。DRAM 不够、HBM 有空时块会留在 HBM。
+- **没有下一轮的块**：DRAM 副本直接删（blockwise 是 penalty 置 0、留着等 master 最先沉）。不删的话死块一直占着 DRAM：
+  放置不让 DRAM 溢出，master 就不会来踢它们。
+- **DRAM 剩多少**：master 往 SSD 沉块不告诉 P，P 在后台线程每 50 ms 读一次 master 的 `/metrics`
+  （`KVPILOT_MOONCAKE_METRICS`），空闲块 =（水位 × 容量 − 已分配）/ 一块的字节（每层 page × 层数 × TP，scheduler 启动时
+  `set_block_bytes`）。混合模型的侧页、Mooncake 分配对齐没算进一块的字节。
+- **HBM 余量取 128 块**：模拟（`sim_placement.py` 的 `exclnd`，EXP1 容量）里 Qwen3.8 只留一个 chunk 时，HBM 被放满，
+  准入要借块（1000–2700 块）；留 128 块后借块降到 0–100 块。Qwen3-30B、Qwen3.6 留 16 和 128 一样。
+- 模拟（EXP1 的设置：实测回放的到达时间、1% 系数、各模型容量）：6 个子图 18 档 RPM 都比 blockwise 快，TTFT
+  −0.5%～−4.2%；SWE Qwen3-30B 露出的加载占 prefill 1.6% → 0.8%，从 SSD 读的 prompt token 16.1% → 6.2%。
+- **真机**（2026-11-29，Taiji-GPU-2，SWE Qwen3-30B RPM 300，`paper-figure/Eval-EXP1-new/raw-rpm/swe/q30/300/exclnd/`，
+  同机 blockwise `exclb-g2/`，第 202 行起 1298 条）：
+
+  | | TTFT 均值 / p50 / p90 | prefill（stall） | prompt token 从 HBM / DRAM / SSD | master 沉到 SSD |
+  |---|---|---|---|---|
+  | blockwise | 422.2 / 397.5 / 793.5 | 127.8（4.47） | 26.2 / 56.1 / 13.2% | 71272 个 value，14 批 |
+  | no-evict | 414.4 / 384.9 / 780.6 | 127.1（3.93） | 27.9 / 58.1 / 9.4% | 24576 个 value，3 批 |
+
+  TTFT −7.8 ± 5.5 ms（−1.8%，模拟 −6.5 ms / −1.8%）。58 次判据的布局被空间改过，762 块因 DRAM 不够留在 HBM；
+  同 layout 的 1114 条计算时间差 −0.19 ms（没有额外开销）。
+- **这是两个改动一起的效果**：按空间放置、和没有下一轮就删 DRAM 副本。模拟里拆开（`sim_placement.py` 的
+  `drop_dead`）：只删死块（blockwise 上）≤ 0.2%；只按空间放置、死块照 blockwise 留着并在放置时算作空余，−0.2%～−2.5%
+  （SWE Qwen3-30B RPM 300 −0.5%）；两个一起 −0.5%～−4.2%。多出来的是交互：死块算空余时，放置往那块空间写就会让 DRAM
+  溢出，master 那一批多踢的十分之一会带走活块；死块直接删就不会溢出。真机还没有跑单变量的对照。
+- 日志：P 启动两行 `KVPilot exclusive no-evict: DRAM use from ...` / `... bytes per block in DRAM`；`KVPilot exclusive`
+  行的 stats 多 `fit_changed` / `fit_hbm_up` / `fit_hbm_down` / `fit_to_ssd`。
+- 验证：vLLM `test_kvpilot_blockwise.py` 的 `test_fit_places_within_the_space_left`、`test_noevict_*`。
 
 ## 混合模型（Qwen3.6-35B-A3B）
 
@@ -475,6 +683,11 @@ connector 实现 `SupportsHMA`，`request_finished_all_groups` 只交注意力�
 
 - 取：请求结束时 vLLM 在把块表交给 connector 前会释放除运行中状态以外的状态块（D 侧只要运行中的那块），所以
   `scheduler._connector_finished` 先调 `KVCacheManager.kvpilot_take_end_state` 拿一个引用，释放（`free()`）时交给策略。
+  这要求最后一个块边界之后的尾巴在一步里算完（否则边界上的状态在请求结束前就被释放）：成批时一步的 token 预算是
+  共享的，`_mamba_block_aligned_split` 在已进入尾巴、这一步装不下整个尾巴时给 0，下一步再算。只在已进入尾巴时
+  才这样；2026-12-04 之前漏了这个条件，一步恰好算到最后一个块边界（Qwen3.8 块 1024 整除预算 8192，剩 8 整块时
+  必然发生）也给 0，请求永远卡住（Strata Qwen3.8 SWE RPM 60 有 4 个冷请求超时，重跑）。Qwen3.6 块 1536 不整除
+  8192，最多停一步；Eval-EXP1-Final 的 batch=1 运行早于这段代码。
 - belady：这个 prompt 以后还会被用到才持有。inclusive / exclusive：持有到判据为「没有下一轮」或被取代。持有的状态不算
   空闲块：每个活跃 session 3 块（每 rank 45 MiB）。
 - LRU：A/B 里和 belady 一样，这个 prompt 以后还会被用到才持有（`run_ab.sh` 在混合模型上把回放的 trace 经
@@ -577,7 +790,7 @@ DRAM / SSD 复用与 HBM 命中的输出逐字一致（两个种子全部）；P
   每个请求从尾部往前（见「从尾部往前踢」），各请求的尾组之间的排序键：
   - LRU：释放顺序
   - inclusive-safe：(组 tier, 释放顺序)
-  - inclusive-penalty：(组 penalty, 释放顺序)，没收到判据的算 ∞；删内存副本
+  - inclusive-penalty（belady、cachedattention 也是它）：(组 penalty, 释放顺序)，没收到判据的算 ∞；删内存副本
   - exclusive：(组 penalty, 释放顺序)；挑没在 offload 的对象，已有磁盘副本的删内存副本，其余下沉（offload）
 - **读保护用 refcnt pin**：`GetReplicaList` pin 住内存副本，client 拷完 / 零拷贝用完后 `BatchUnpinMemoryReplicas`，
   `refcnt > 0` 的不淘汰。lease 照发，只管 `Remove` 和 client 拷贝的软超时，淘汰不看它；soft pin 也不看。
@@ -603,8 +816,8 @@ DRAM / SSD 复用与 HBM 命中的输出逐字一致（两个种子全部）；P
 
 ## A/B
 
-`bash utils/placement_ab/run_ab.sh <lru|belady|incl|incp|excl|exclu|exclb> <数据集> [tag]`（`incp` = inclusive-penalty，`exclu` = unblocking，`exclb` = blockwise；
-除 `lru` 外各臂的系数默认 `paper-figure/Figure3-request-safe/fit_times2_swe.json`），几臂连着跑用
+`bash utils/placement_ab/run_ab.sh <lru|belady|ca|incl|incp|excl|exclu|exclb> <数据集> [tag]`（`ca` = cachedattention，`incp` = inclusive-penalty，`exclu` = unblocking，`exclb` = blockwise；
+除 `lru`、`belady`、`ca` 外各臂的系数默认 `paper-figure/Figure3-request-safe/fit_times2_swe.json`），几臂连着跑用
 `run_series.sh lru:swereq:<tag> incl:swereq:<tag> excl:swereq:<tag>`。1P1D，HBM 2361 块、DRAM 每 rank 100 GiB、
 SSD offload，回放 `mooncake_trace_replay.py -p 1 --release-at-first-token --forced-output`：P 上一次只有一个 prefill，
 TTFT 不含排队。各臂只差 `KVPILOT_PLACEMENT`；判据默认查判据表 `signal_<trace 文件名>.json`，`KVPILOT_ONLINE_PREDICT=1` 时在线预测。

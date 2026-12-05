@@ -222,12 +222,22 @@ class LMCacheConnectorV1(KVConnectorBase_V1, SupportsHMA):
             chunk_hashes, tiers, penalties
         )
 
+    def kvpilot_dram_resident(self, chunk_hashes: list[int]) -> list[bool]:
+        """KVPilot snapshot: which chunks have a memory replica in Mooncake
+        (scheduler side)."""
+        return self._lmcache_engine.kvpilot_dram_resident(chunk_hashes)
+
     def kvpilot_chunk_hashes(
         self, request_id: str, token_ids: list[int], n: int
     ) -> list[int] | None:
         """KVPilot: LMCache chunk hashes of a request's first `n` prompt
         chunks (scheduler side)."""
         return self._lmcache_engine.kvpilot_chunk_hashes(request_id, token_ids, n)
+
+    def kvpilot_hit_tiers(self, request_id: str) -> tuple[int, int] | None:
+        """KVPilot strata: (DRAM chunks, SSD chunks) a waiting request's hit
+        loads from (scheduler side)."""
+        return self._lmcache_engine.kvpilot_hit_tiers(request_id)
 
     def kvpilot_exclusive_submit(self, job: dict) -> None:
         """KVPilot exclusive placement: queue a write / drop job for the
@@ -245,6 +255,16 @@ class LMCacheConnectorV1(KVConnectorBase_V1, SupportsHMA):
         load this step, written to DRAM before it overwrites them (scheduler
         side)."""
         self._lmcache_engine.kvpilot_exclusive_evict(request_id, evict)
+
+    def kvpilot_exclusive_prealloc(self, chunk_hashes: list[int]) -> None:
+        """KVPilot exclusive unblocking: the held blocks the workers keep DRAM
+        replicas allocated for, ahead of a lend (scheduler side)."""
+        self._lmcache_engine.kvpilot_exclusive_prealloc(chunk_hashes)
+
+    def kvpilot_prefetch(self, request_id: str, chunk_hashes: list[int]) -> None:
+        """KVPilot CachedAttention: a queued request's prompt chunks, read
+        from SSD into DRAM by every worker before it runs (scheduler side)."""
+        self._lmcache_engine.kvpilot_prefetch(request_id, chunk_hashes)
 
     def get_block_ids_with_load_errors(self) -> set[int]:
         """

@@ -255,6 +255,9 @@ class InstrumentedRemoteConnector(RemoteConnector):
         fn = getattr(self._connector, "kvpilot_exist", None)
         return fn(keys) if fn is not None else None
 
+    def kvpilot_memory_resident(self, keys: List[str]) -> List[int]:
+        return self._connector.kvpilot_memory_resident(keys)
+
     def reshape_partial_chunk(
         self, memory_obj: MemoryObj, bytes_read: int
     ) -> MemoryObj:

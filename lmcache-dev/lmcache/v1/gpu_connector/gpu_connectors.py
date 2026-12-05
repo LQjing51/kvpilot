@@ -1431,6 +1431,11 @@ class VLLMPagedMemLayerwiseGPUConnector(GPUConnectorInterface):
         """Number of the latest `start_layers_ssd`."""
         return self._ssd_loader().generation()
 
+    def ssd_reading(self) -> bool:
+        """Whether the current SSD load still has reads to issue or in
+        flight (KVPilot CachedAttention's prefetch waits for the disks)."""
+        return self._ssd_loader().reading()
+
     def set_ssd_writeback(self, gen: int, writeback: torch.Tensor) -> torch.Tensor:
         """Hand load `gen` its write-back table late: values whose reads have
         not started are armed. Returns uint8 [layers, chunks], 1 = armed."""

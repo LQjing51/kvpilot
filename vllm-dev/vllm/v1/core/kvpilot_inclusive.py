@@ -66,6 +66,14 @@ class InclusivePlacement:
         """The scheduler-side KV connector: names chunks, sets their classes."""
         self._connector = connector
 
+    @property
+    def connector(self):
+        return self._connector
+
+    @property
+    def claims(self) -> Claims:
+        return self._claims
+
     def track(self, request_id: str, block_groups, token_ids, states=None) -> None:
         """A request freed its blocks (just queued at the pending class).
         `states`: the state at its prompt's end (hybrid models)."""

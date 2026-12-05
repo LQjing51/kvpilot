@@ -12,6 +12,7 @@ exclusive writer sets them itself before writing.
 
 # Standard
 from typing import TYPE_CHECKING, Optional
+import dataclasses
 import os
 
 if TYPE_CHECKING:
@@ -24,12 +25,18 @@ INCLUSIVE = "inclusive-safe-reqwise"
 INCLUSIVE_PENALTY = "inclusive-penalty-reqwise"
 # Copies as LRU; HBM and DRAM evict the farthest next use (penalty order).
 BELADY = "belady"
+# Copies as LRU; HBM and DRAM keep the waiting requests' chunks (penalty
+# order) and the workers fetch a queued request's SSD-only values into DRAM
+# (kvpilot_cachedattention).
+CACHEDATTENTION = "cachedattention"
 EXCLUSIVE = "exclusive-penalty-reqwise"
 # Exclusive, but the prefix an admission loads borrows held HBM blocks instead
 # of waiting for their write to DRAM (kvpilot_exclusive.Evictor).
 EXCLUSIVE_UNBLOCKING = "exclusive-penalty-reqwise-unblocking"
 # Unblocking, with each block's tier and penalty from the time model.
 EXCLUSIVE_BLOCKWISE = "exclusive-penalty-blockwise-unblocking"
+# Blockwise, placed within the space the tiers have left (scheduler side only).
+EXCLUSIVE_NOEVICT = "exclusive-penalty-blockwise-unblocking-noevict"
 
 # Group tier codes, as the Mooncake master's KvpTier.
 TIER_CODE = {None: 0, "SSD": 1, "DRAM": 2, "HBM": 3}
@@ -41,20 +48,26 @@ ORDER_POS_SPAN = 1 << 16
 # Sent in the request_configs slot of a lookup message; never valid JSON, so it
 # cannot be mistaken for a real lookup's configs.
 HINT_MARKER = "__kvpilot_group_placement__"
+# Same slot: which chunks have a memory replica (vllm kvpilot_snapshot).
+SNAPSHOT_MARKER = "__kvpilot_dram_resident__"
+# Same slot: a queued request's chunks to prefetch (kvpilot_cachedattention).
+PREFETCH_MARKER = "__kvpilot_prefetch__"
 
 
 def strategy() -> str:
     """The configured strategy; an unknown value is a configuration error."""
     name = os.environ.get("KVPILOT_PLACEMENT", "")
-    if name not in (LRU, BELADY, INCLUSIVE, INCLUSIVE_PENALTY, EXCLUSIVE,
-                    EXCLUSIVE_UNBLOCKING, EXCLUSIVE_BLOCKWISE):
+    if name not in (LRU, BELADY, CACHEDATTENTION, INCLUSIVE, INCLUSIVE_PENALTY,
+                    EXCLUSIVE, EXCLUSIVE_UNBLOCKING, EXCLUSIVE_BLOCKWISE,
+                    EXCLUSIVE_NOEVICT):
         raise ValueError(f"KVPILOT_PLACEMENT={name!r} is not a KVPilot strategy")
     return name
 
 
 def exclusive() -> bool:
     """Whether the strategy keeps one copy per block (any exclusive one)."""
-    return strategy() in (EXCLUSIVE, EXCLUSIVE_UNBLOCKING, EXCLUSIVE_BLOCKWISE)
+    return strategy() in (EXCLUSIVE, EXCLUSIVE_UNBLOCKING, EXCLUSIVE_BLOCKWISE,
+                          EXCLUSIVE_NOEVICT)
 
 
 def chunk_hash_hex(chunk_hash: int | bytes) -> str:
@@ -141,3 +154,31 @@ def apply_hint(
         return 0
     backends = dict(engine.storage_manager.get_active_storage_backends())
     return set_groups(backends["RemoteBackend"], chunk_hashes, tiers, penalties)
+
+
+def dram_resident(engine: "LMCacheEngine", chunk_hashes: list) -> bytes:
+    """The lookup server's side of a snapshot query (rank 0 answers): per
+    whole chunk, 1 if its last layer's value of this rank has a complete
+    memory replica, else 0. Chunk groups are written and evicted whole, but an
+    SSD hit's load-through often misses the first layers (their reads start
+    before the replicas are allocated), so layer 0 would miss those chunks.
+
+    Args:
+        engine: The lookup server's engine.
+        chunk_hashes: LMCache chunk hashes.
+
+    Returns:
+        One byte per chunk; empty on other ranks.
+    """
+    if engine.metadata.worker_id != 0 or not chunk_hashes:
+        return b""
+    chunk = engine.config.chunk_size
+    last = engine.num_layers - 1
+    names = [
+        dataclasses.replace(key.get_first_layer(), layer_id=last).to_string()
+        for _, _, key in engine.token_database.process_tokens(
+            hashes=chunk_hashes, offsets=[chunk] * len(chunk_hashes)
+        )
+    ]
+    backends = dict(engine.storage_manager.get_active_storage_backends())
+    return bytes(backends["RemoteBackend"].kvpilot_memory_resident(names))

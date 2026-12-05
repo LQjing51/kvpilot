@@ -5,11 +5,14 @@ and [t_hbm, t_dram, t_ssd] with that prefix in each tier
 (kvpilot_blockwise.reqwise, the rule the P side applies to a signal).
 
     python3 make_model_table.py <trace.jsonl> <fit_times2 json> <out.json> [--block 1024 --drops-last]
+        [--fixed-suffix mean|p<k>|<tokens>]
 
 Same keys as make_req_table.py (own_tier: the tier this line gets as its
 previous turn's next turn) plus next_suffix. A next turn sharing no full
 block with this one has nothing to place: all None, as at a session's end.
 """
+from __future__ import annotations
+
 import argparse
 import importlib.util
 import json
@@ -36,7 +39,19 @@ tm = _load("vllm.v1.core.kvpilot_time_model", CORE / "kvpilot_time_model.py")
 bw = _load("vllm.v1.core.kvpilot_blockwise", CORE / "kvpilot_blockwise.py")
 
 
-def main(trace: str, coeffs: str, out: str, block: int, drops_last: bool) -> None:
+def _fixed(spec: str, suffixes: list) -> int:
+    """--fixed-suffix: mean (rounded), p<k> (the sorted suffixes' entry at
+    k% of the way) or a token count."""
+    known = sorted(suffixes)
+    if spec == "mean":
+        return round(sum(known) / len(known))
+    if spec.startswith("p"):
+        return known[int(int(spec[1:]) / 100 * (len(known) - 1))]
+    return int(spec)
+
+
+def main(trace: str, coeffs: str, out: str, block: int, drops_last: bool,
+         fixed: str | None = None) -> None:
     if block % TRACE_BLOCK:
         raise SystemExit(f"--block {block} is not whole trace hashes ({TRACE_BLOCK})")
     model = tm.TimeModel.load(coeffs, block)
@@ -44,13 +59,13 @@ def main(trace: str, coeffs: str, out: str, block: int, drops_last: bool) -> Non
     by_sess = defaultdict(list)
     for i, r in enumerate(rows):
         by_sess[r["session_id"]].append((r["round_index"], int(r.get("line", i)), r))
-    table = {}
+    # Per line: the next turn's prefix tokens past this one's blocks and its
+    # suffix (0 tokens: nothing to place).
+    nexts = {}
     for turns in by_sess.values():
         turns.sort(key=lambda t: t[0])
-        own = None
         for (_, line, cur), later in zip(turns, turns[1:] + [None]):
-            row = {"own_tier": own, "next_tier": None, "next_time": None, "next_suffix": None}
-            own = None
+            nexts[line] = None
             if later is not None:
                 nxt = later[2]
                 full = cur["hash_ids"][: cur["input_length"] // TRACE_BLOCK]
@@ -60,10 +75,23 @@ def main(trace: str, coeffs: str, out: str, block: int, drops_last: bool) -> Non
                     shared += 1
                 tokens = min(shared * TRACE_BLOCK, cur["input_length"] - drops_last) // block * block
                 if tokens:
-                    suffix = nxt["input_length"] - tokens
-                    tier, time = bw.reqwise(model, tokens // block, [[1.0, suffix]])
-                    row["next_tier"], row["next_time"] = tier, [round(t, 3) for t in time]
-                    row["next_suffix"], own = suffix, tier
+                    nexts[line] = (tokens, nxt["input_length"] - tokens)
+    fixed_s = None
+    if fixed is not None:
+        fixed_s = _fixed(fixed, [v[1] for v in nexts.values() if v])
+        print(f"fixed suffix {fixed}: {fixed_s} tokens")
+    table = {}
+    for turns in by_sess.values():
+        own = None
+        for _, line, _ in turns:
+            row = {"own_tier": own, "next_tier": None, "next_time": None, "next_suffix": None}
+            own = None
+            if nexts[line]:
+                tokens, suffix = nexts[line]
+                suffix = suffix if fixed_s is None else fixed_s
+                tier, time = bw.reqwise(model, tokens // block, [[1.0, suffix]])
+                row["next_tier"], row["next_time"] = tier, [round(t, 3) for t in time]
+                row["next_suffix"], own = suffix, tier
             table[str(line)] = row
     Path(out).write_text(json.dumps(table, sort_keys=True) + "\n")
     print(f"{len(table)} lines -> {out}")
@@ -77,5 +105,7 @@ if __name__ == "__main__":
     ap.add_argument("out")
     ap.add_argument("--block", type=int, default=512)
     ap.add_argument("--drops-last", action="store_true")
+    ap.add_argument("--fixed-suffix", help="mean, p<k> or tokens: every next turn's suffix "
+                    "is this one value of the trace's (the ablation's no-prediction signal)")
     a = ap.parse_args()
-    main(a.trace, a.coeffs, a.out, a.block, a.drops_last)
+    main(a.trace, a.coeffs, a.out, a.block, a.drops_last, a.fixed_suffix)

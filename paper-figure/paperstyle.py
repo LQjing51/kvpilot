@@ -10,11 +10,11 @@ COL = 3.33      # single-column width, inches (USENIX two-column)
 FULL = 7.0      # full text width, inches
 PANEL_H = 1.4   # typical panel height
 
-# Categorical slots, fixed order, never cycled. Validated (light, on white):
-# adjacent CVD dE >= 9.1, normal-vision >= 19.6. Slots 3, 4, 5 are below 3:1
-# contrast on white, so a chart using them must direct-label or hatch.
+# Categorical slots, fixed order, never cycled. The first three match the
+# original experiment palette; diagrams keep a separate, lighter palette.
+# Use labels, hatches, or markers alongside color; CVD distances are not validated.
 BLUE, ORANGE, AQUA, YELLOW, MAGENTA, VIOLET = (
-    "#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#6250d6")
+    "#2A78D6", "#EB6834", "#1BAF7A", "#EDA100", "#E87BA4", "#6250D6")
 SERIES = [BLUE, ORANGE, AQUA, YELLOW, MAGENTA, VIOLET]
 # Ours = slot 1 (blue), always solid. Baselines take the following slots, hatched.
 OURS = BLUE
@@ -23,10 +23,13 @@ HATCHES = ["//", "\\\\", "xx", "..", "--"]
 MARKERS = ["o", "s", "^", "D", "v"]
 
 # Meaning-fixed colors, used across every figure so a reader learns them once.
-WAIT = "#e34948"      # KV load time, and GPU idle waiting on it (exposed load)
-LOAD = WAIT
+WAIT = "#E34948"      # GPU idle waiting on KV load (exposed load)
+LOAD = WAIT           # KV load
 COMPUTE = BLUE        # prefill compute
-INK, MUTED, GRID = "#0b0b0b", "#52514e", "#d9d8d4"
+HBM = AQUA
+DRAM = YELLOW
+SSD = MAGENTA
+INK, MUTED, GRID = "#0B0B0B", "#52514E", "#D9D8D4"
 
 mpl.rcParams.update({
     "font.family": "sans-serif",

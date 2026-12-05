@@ -6,6 +6,13 @@
                                 DRAM evict the block whose next use in the
                                 replayed trace is farthest (Belady's MIN,
                                 kvpilot_belady).
+    cachedattention             CachedAttention's scheduler-aware fetching
+                                and eviction (USENIX ATC '24), on LRU's
+                                copies, no signal: HBM and DRAM keep the
+                                waiting requests' blocks, the last to run
+                                given up first, and a queued request's
+                                SSD-only chunks are read into DRAM before it
+                                runs (kvpilot_cachedattention).
     inclusive-safe-reqwise      Write-through (HBM, DRAM and SSD each hold a
                                 copy). HBM and DRAM evict by the safe tier of
                                 the next turn that needs a block: no next turn
@@ -33,6 +40,12 @@
                                 safe (head HBM, then DRAM, tail SSD), and each
                                 block's penalty is the expected TTFT its move
                                 down adds (kvpilot_blockwise).
+    exclusive-penalty-blockwise-unblocking-noevict
+                                Blockwise, but a signal places its blocks
+                                within the space the tiers have left (the
+                                lowest safe layout, else the least exposed)
+                                rather than evicting to make room; a turn
+                                with no next turn loses its DRAM copies.
 
 Every strategy evicts a request's blocks from its tail in HBM and DRAM, so a
 hit reads HBM, then DRAM, then SSD.
@@ -61,13 +74,15 @@ INCLUSIVE = "inclusive-safe-reqwise"
 EXCLUSIVE = "exclusive-penalty-reqwise"
 EXCLUSIVE_UNBLOCKING = "exclusive-penalty-reqwise-unblocking"
 EXCLUSIVE_BLOCKWISE = "exclusive-penalty-blockwise-unblocking"
+EXCLUSIVE_NOEVICT = "exclusive-penalty-blockwise-unblocking-noevict"
 INCLUSIVE_PENALTY = "inclusive-penalty-reqwise"
 BELADY = "belady"
+CACHEDATTENTION = "cachedattention"
 # Signalled by the decode side, tier and penalties from the time model
 # (KVPILOT_TIME_COEFFS_PATH).
 MODEL = (INCLUSIVE, INCLUSIVE_PENALTY, EXCLUSIVE, EXCLUSIVE_UNBLOCKING,
-         EXCLUSIVE_BLOCKWISE)
-ALL = (LRU, BELADY) + MODEL
+         EXCLUSIVE_BLOCKWISE, EXCLUSIVE_NOEVICT)
+ALL = (LRU, BELADY, CACHEDATTENTION) + MODEL
 
 TIERS = ("HBM", "DRAM", "SSD")
 
@@ -90,8 +105,78 @@ def strategy() -> str:
     return name
 
 
+# What exclusive-penalty-reqwise-unblocking does when an allocation is short of
+# free HBM (KVPILOT_EXCL_SHORTFALL); the reserve is kept the same way in all:
+#   lend  the loaded prefix borrows held blocks, their KV written to DRAM
+#         within that load (pipelined swap out / in)
+#   wait  the request waits while held blocks are written to DRAM
+#   drop  held blocks are freed without writing their KV anywhere (their next
+#         turn computes it again), as vLLM's lazy CPU offload evicts past the
+#         blocks it keeps offloaded
+SHORTFALLS = ("lend", "wait", "drop")
+
+
+def shortfall(name: str) -> str:
+    """The configured shortfall handling for strategy `name`; anything but
+    the default `lend` needs exclusive-penalty-reqwise-unblocking."""
+    mode = os.environ.get("KVPILOT_EXCL_SHORTFALL", "") or "lend"
+    if mode not in SHORTFALLS:
+        raise ValueError(f"KVPILOT_EXCL_SHORTFALL={mode!r}: use one of {SHORTFALLS}")
+    if mode != "lend" and name != EXCLUSIVE_UNBLOCKING:
+        raise ValueError(f"KVPILOT_EXCL_SHORTFALL={mode} needs {EXCLUSIVE_UNBLOCKING}")
+    return mode
+
+
+# The ablation (paper-figure/Eval-EXP-ablation) takes exclusive-penalty-
+# blockwise-unblocking apart:
+#   KVPILOT_BLOCKWISE_LAYOUT  minhbm (kvpilot_blockwise.place, default) or
+#                             maxhbm (kvpilot_blockwise.place_maxhbm: the most
+#                             HBM on the same target, no DRAM)
+#   KVPILOT_EXCL_BLOCKING=1   no reserve and no lend: an admission waits for
+#                             the whole prompt's room, held blocks written to
+#                             DRAM meanwhile (as exclusive-penalty-reqwise)
+LAYOUTS = ("minhbm", "maxhbm")
+
+
+def layout(name: str) -> str:
+    """The configured blockwise layout for strategy `name`."""
+    mode = os.environ.get("KVPILOT_BLOCKWISE_LAYOUT", "") or "minhbm"
+    if mode not in LAYOUTS:
+        raise ValueError(f"KVPILOT_BLOCKWISE_LAYOUT={mode!r}: use one of {LAYOUTS}")
+    if mode != "minhbm" and name != EXCLUSIVE_BLOCKWISE:
+        raise ValueError(f"KVPILOT_BLOCKWISE_LAYOUT={mode} needs {EXCLUSIVE_BLOCKWISE}")
+    return mode
+
+
+def blocking(name: str) -> bool:
+    """KVPILOT_EXCL_BLOCKING: blockwise without unblocking."""
+    on = os.environ.get("KVPILOT_EXCL_BLOCKING", "") or "0"
+    if on not in ("0", "1"):
+        raise ValueError(f"KVPILOT_EXCL_BLOCKING={on!r}: use 0 or 1")
+    if on == "1" and name != EXCLUSIVE_BLOCKWISE:
+        raise ValueError(f"KVPILOT_EXCL_BLOCKING=1 needs {EXCLUSIVE_BLOCKWISE}")
+    return on == "1"
+
+
+def prealloc(name: str) -> int:
+    """KVPILOT_EXCL_PREALLOC_BLOCKS: how many held blocks, the next to be lent
+    or demoted, the workers keep DRAM replicas allocated for (PutStart ahead
+    of the lend, off the forward thread); 0 = off. Unblocking with shortfall
+    lend only."""
+    n = int(os.environ.get("KVPILOT_EXCL_PREALLOC_BLOCKS", "") or 0)
+    if n < 0:
+        raise ValueError(f"KVPILOT_EXCL_PREALLOC_BLOCKS={n} is negative")
+    if n and name not in (EXCLUSIVE_UNBLOCKING, EXCLUSIVE_BLOCKWISE, EXCLUSIVE_NOEVICT):
+        raise ValueError(f"KVPILOT_EXCL_PREALLOC_BLOCKS needs an unblocking strategy, not {name!r}")
+    return n
+
+
 def pending_key(name: str) -> float:
-    """Free-queue key of a freed block still waiting for its signal."""
+    """Free-queue key of a freed block still waiting for its signal
+    (CachedAttention has none: a block freed outside its `track`, a preempted
+    request's, goes in free order like the rest)."""
+    if name == CACHEDATTENTION:
+        return 0.0
     return PENDING_PENALTY if name == INCLUSIVE_PENALTY else float(PENDING_CLASS)
 
 

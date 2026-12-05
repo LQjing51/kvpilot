@@ -5,9 +5,29 @@ predict their prefill time without the GPU and pick traces that separate them.
         --table ../../utils/placement_ab/signal_swe_blockprio.json --hbm-blocks 600
     python3 sim_placement.py ... --logs lru=<dir> incp=<dir>   # compare with runs
 
-Strategies: lru, belady, incl (inclusive-safe-reqwise), incp
-(inclusive-penalty-reqwise), excl (exclusive-penalty-reqwise), exclu (its
-unblocking variant), exclb (exclusive-penalty-blockwise-unblocking).
+Strategies: lru, belady, ca (cachedattention), incl (inclusive-safe-reqwise),
+incp (inclusive-penalty-reqwise), excl (exclusive-penalty-reqwise), exclu (its
+unblocking variant), exclb (exclusive-penalty-blockwise-unblocking), exclnd
+(exclusive-penalty-blockwise-unblocking-noevict: exclb, but a signal places
+within the space the three tiers have left -- the lowest safe layout, else the
+least exposed -- instead of the lowest safe tiers with evictions to make room,
+and a turn with no next turn loses its DRAM copies; see Sim.fit).
+
+beladyx (simulation only, no KVPILOT_PLACEMENT): belady with one copy in HBM or
+DRAM. A block HBM evicts (farthest next use first) moves to DRAM if it is used
+again, else it is dropped; a request's blocks leave DRAM as it takes them up to
+HBM; DRAM drops by farthest next use (SSD keeps every block, written through).
+Its hit rates are the point: moving a block down is free and instant.
+
+ca (open loop only; with -p 1 nothing queues and it is lru): a line sent and
+not yet released is waiting; HBM and DRAM key its chains FAR - its line (the
+first waiting line holding a chain), the rest as lru. A line sent while the
+prefill side is busy has its SSD-only prefix chains read into DRAM until it
+starts, CA_BATCH chains per load_ms(0, CA_BATCH blocks), after the lines ahead of it and
+outside the foreground SSD loads (Sim.ca_prefetch). The prefetch window is
+not modelled: the SSD's bandwidth keeps what is read ahead far below the
+DRAM below the watermark (run_ab.sh's default window; at most ~315 blocks
+across the Eval-EXP1-Final points, TraceLab Qwen3.6 RPM 240 of 1290).
 
 What is modeled (vllm/v1/core/kvpilot_*.py, the Mooncake master):
   * A block is its content with its prefix (the chain of trace hash ids), as
@@ -56,7 +76,7 @@ import re
 import statistics
 import sys
 import types
-from collections import defaultdict
+from collections import defaultdict, deque
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -124,7 +144,10 @@ PROFILES = {
                 "excl_save": (0.0, 1.6, 0.0), "job": (0.0, 0.55, 13.3),
                 "coeffs": ROOT / "paper-figure/Figure3-request-safe/fit_times2_qwen3.8-ep_k160.json"},
 }
-STRATEGIES = ("lru", "belady", "incl", "incp", "excl", "exclu", "exclb")
+STRATEGIES = ("lru", "belady", "beladyx", "ca", "incl", "incp", "excl", "exclu", "exclb", "exclnd")
+BELADY = ("belady", "beladyx")
+# ca: chains read per prefetch batch (lmcache kvpilot_cachedattention.BATCH_CHUNKS).
+CA_BATCH = 4
 CLASS = {None: 1, "SSD": 2, "DRAM": 3, "HBM": 4}
 RANK = {"HBM": 0, "DRAM": 1, "SSD": 2}
 FAR = 1e9
@@ -179,8 +202,11 @@ class Head:
 
 class Sim:
     def __init__(self, strat, reqs, model, hbm_blocks, dram_blocks, reserve, cost,
-                 prof: dict = PROFILES["qwen3-30b"]):
+                 prof: dict = PROFILES["qwen3-30b"], arrivals=None):
         self.s, self.reqs, self.M = strat, reqs, model
+        # Open loop (a request rate): each line's arrival in ms. None: the
+        # replay's -p 1, a line is sent at the previous line's first token.
+        self.arrivals = arrivals
         self.B = prof["block"]
         self.hybrid = prof["hybrid"]
         self.state_blocks = prof.get("states", 0)
@@ -190,10 +216,17 @@ class Sim:
         # (it sorts first in the class queue).
         self.sts: dict[int, str] = {}
         self.sholders: dict[int, int] = {}
-        self.excl = strat in ("excl", "exclu", "exclb")
-        self.blockwise = strat == "exclb"
-        self.lend_ok = strat in ("exclu", "exclb")
+        self.excl = strat in ("excl", "exclu", "exclb", "exclnd")
+        self.blockwise = strat in ("exclb", "exclnd")
+        self.lend_ok = strat in ("exclu", "exclb", "exclnd")
         self.reserve = reserve if self.lend_ok else 0
+        # exclnd: a signal's placement leaves this many HBM blocks free
+        # (kvpilot_exclusive._NOEVICT_HBM_FREE).
+        self.fit_space = strat == "exclnd"
+        self.keep_free = 128
+        # A turn with no next turn loses its DRAM copies at once (exclnd);
+        # otherwise they stay, first to go (and placement counts them free).
+        self.drop_dead = self.fit_space
         self.Hcap, self.Dcap, self.cost = hbm_blocks, dram_blocks, cost
         self.now = self.p_free = 0.0
         self.ready: dict[str, float] = {}
@@ -218,6 +251,20 @@ class Sim:
         self.writing: list = []
         self.writer_free = 0.0
         self.stats = defaultdict(int)
+        # ca: chain -> the waiting lines holding it; the next line to look at
+        # (`ca_admit`) and the sent time of the one before; the line being
+        # stepped; each line's previous turn; the prefetch's timeline and the
+        # foreground SSD loads (start, end) it waits out.
+        self.ca = strat == "ca"
+        self.waiters: dict[int, set[int]] = {}
+        self.wnext, self.wsent, self.cur = 0, 0.0, -1
+        last: dict[str, int] = {}
+        self.prev_line = []
+        for q in reqs:
+            self.prev_line.append(last.get(q["sid"]))
+            last[q["sid"]] = q["i"]
+        self.pf_free = 0.0
+        self.fg: deque = deque()
 
     # ---- claims -------------------------------------------------------------
 
@@ -326,7 +373,7 @@ class Sim:
             self.sts.pop(c, None)
 
     def evict_cached(self, n):
-        out = 0
+        out = moved = 0
         while out < n and self.hheap:
             key, c = heapq.heappop(self.hheap)
             if isinstance(c, tuple):
@@ -339,7 +386,13 @@ class Sim:
             if self.hbm.get(c) != "cached" or self.hkey.get(c) != key:
                 continue
             self.hdrop(c)
+            if self.s == "beladyx" and self.order_next.get(c) is not None:
+                self.dput(c, self.drank(c))
+                moved += 1
             out += 1
+        if moved:
+            self.stats["beladyx_to_dram"] += moved
+            self.denforce()
         return out
 
     def held_order(self, own):
@@ -444,8 +497,10 @@ class Sim:
         s = self.s
         if s == "lru":
             return 0.0
-        if s == "belady":
+        if s in BELADY:
             return FAR - self.order_next[c] if self.order_next.get(c) is not None else 0.0
+        if s == "ca":
+            return self.ca_rank(c)
         if s == "incl":
             return CLASS[self.required(c)] if c in self.claim else CLASS[None]
         if s == "incp":
@@ -472,6 +527,75 @@ class Sim:
                 self.ssd.add(c)
             out += 1
 
+    # ---- ca -----------------------------------------------------------------
+
+    def ca_rank(self, c):
+        """ca: a chain's key in both tiers, FAR - the first waiting line
+        holding it, 0 (free / release order) if none does."""
+        w = self.waiters.get(c)
+        return FAR - min(w) if w else 0.0
+
+    def ca_rekey(self, c):
+        r = self.ca_rank(c)
+        if self.hbm.get(c) == "cached":
+            self.hset(c, "cached", (r, self.hkey[c][1]))
+        if c in self.dram:
+            self.dput(c, r)
+
+    def ca_admit(self, t):
+        """ca: the lines sent by t start waiting (the input thread sees them).
+        A line whose session's previous turn has not been stepped is sent
+        after that turn ends, past t; so are the lines after it."""
+        if not self.ca or self.arrivals is None:
+            return
+        while self.wnext < len(self.reqs):
+            j = self.wnext
+            q, p = self.reqs[j], self.prev_line[j]
+            if p is not None and p >= self.cur:
+                break
+            sent = max(self.wsent, self.ready.get(q["sid"], 0.0), self.arrivals[j])
+            if sent > t:
+                break
+            self.wsent, self.wnext = sent, j + 1
+            for c in q["chains"]:
+                self.waiters.setdefault(c, set()).add(j)
+                self.ca_rekey(c)
+
+    def ca_release(self, j):
+        """ca: line j freed its blocks; it stops waiting."""
+        for c in self.reqs[j]["chains"]:
+            w = self.waiters.get(c)
+            if w is not None:
+                w.discard(j)
+                if not w:
+                    del self.waiters[c]
+            self.ca_rekey(c)
+
+    def ca_prefetch(self, todo, begin, end):
+        """ca: how many of `todo` (SSD-only chains, prompt order) the prefetch
+        reads into DRAM by `end`: from `begin` or once done with the lines
+        ahead, CA_BATCH chains at a time, waiting out the foreground SSD loads
+        (a batch already reading goes on)."""
+        t = max(begin, self.pf_free)
+        n = 0
+        while n < len(todo):
+            while self.fg and self.fg[0][1] <= t:
+                self.fg.popleft()
+            if self.fg and self.fg[0][0] <= t:
+                t = self.fg[0][1]
+                continue
+            k = min(CA_BATCH, len(todo) - n)
+            d = self.M.load_ms(0, k * self.B)
+            if t + d > end:
+                # Cancelled at the line's start: busy with it until then.
+                self.pf_free = max(t, end)
+                self.stats["ca_prefetch_cut"] += 1
+                return n
+            t += d
+            n += k
+        self.pf_free = t
+        return n
+
     # ---- signals ------------------------------------------------------------
 
     def deliver(self, upto):
@@ -485,7 +609,7 @@ class Sim:
             return
         q = self.reqs[hid]
         s = q["next_suffix"]
-        if s is None or self.s in ("lru", "belady"):
+        if s is None or self.s in ("lru", *BELADY):
             tier, time = None, None
         else:
             tier, time = bw.reqwise(self.M, len(g.blocks), [[1.0, s]])
@@ -495,6 +619,8 @@ class Sim:
             g.block_tiers = ["HBM"] * h + ["DRAM"] * d + ["SSD"] * x
             g.layout, g.dist = [h, d, x], [[1.0, s]]
             g.dram_pen = [None] * len(g.blocks)
+            if self.fit_space:
+                self.fit(g)
             self.set_dram_pen(g)
         else:
             g.tier, g.time = tier, time
@@ -511,6 +637,52 @@ class Sim:
             self.drop_head(hid)
             if self.hybrid and g.blocks:
                 self.state_let_go(g.blocks[-1])
+
+    def fit(self, g):
+        """exclnd: g's placement within the space each tier has left, nothing
+        evicted for it (kvpilot_blockwise.fit). HBM holds at most what leaves
+        keep_free blocks free once the rest has gone down (g's blocks are in
+        HBM already); DRAM its free blocks and g's blocks there; SSD any
+        number. If some layout keeps the next turn safe, the lowest one
+        (fewest HBM blocks, then most SSD blocks, as place); else the one
+        exposing least, fewest HBM blocks first."""
+        n, B, M = len(g.blocks), self.B, self.M
+        s = g.dist[0][1]
+        h0, _, x0 = g.layout
+        hmax = max(0, min(n, self.hfree() + n - self.keep_free))
+        own = set(g.blocks)
+        if self.drop_dead:
+            dmax = self.Dcap - len(self.dram) + sum(1 for c in own if c in self.dram)
+        else:
+            # Blocks no head claims (penalty 0) go first when DRAM overflows.
+            dmax = self.Dcap - sum(1 for c in self.dram if c in self.claim and c not in own)
+        c = M.compute(n * B, s)
+
+        def e2e(h, x):
+            return M.e2e(n * B, s, (n - h - x) * B, x * B)
+
+        best = None
+        for h in range(hmax + 1):
+            # The fewest SSD blocks DRAM's room allows: the fastest for this h.
+            xmin = max(0, n - h - dmax)
+            if (e2e(h, xmin) - c) / c < M.thresh:
+                x = max(x for x in range(xmin, n - h + 1) if (e2e(h, x) - c) / c < M.thresh)
+                best = (h, x)
+                break
+        if best is None:
+            self.stats["fit_unsafe"] += 1
+            least = min(e2e(h, max(0, n - h - dmax)) for h in range(hmax + 1))
+            h = next(h for h in range(hmax + 1) if e2e(h, max(0, n - h - dmax)) <= least + 1e-9)
+            best = (h, max(0, n - h - dmax))
+        h, x = best
+        d = n - h - x
+        if (h, x) != (h0, x0):
+            self.stats["fit_changed"] += 1
+        self.stats["fit_hbm_up"] += max(0, h - h0)
+        self.stats["fit_hbm_down"] += max(0, h0 - h)
+        self.stats["fit_to_ssd"] += max(0, x - x0)
+        g.block_tiers = ["HBM"] * h + ["DRAM"] * d + ["SSD"] * x
+        g.layout = [h, d, x]
 
     def rekey_hbm(self, c):
         _, seq = self.hkey[c]
@@ -535,9 +707,13 @@ class Sim:
                 self.hset(c, "held", key)
                 continue
             if want is None:
-                # No next turn: nothing written; a DRAM copy demotes first.
+                # No next turn: nothing written; a DRAM copy demotes first
+                # (exclnd drops it).
                 if c in self.dram:
-                    self.dput(c, 0.0)
+                    if self.drop_dead:
+                        del self.dram[c]
+                    else:
+                        self.dput(c, 0.0)
                 self.hdrop(c)
                 continue
             if (want == "DRAM" and c in self.dram) or (want == "SSD" and c in self.ssd):
@@ -567,6 +743,13 @@ class Sim:
         # previous round ends; the prefill side admits it after the frontend
         # and lookup (pre) once the previous prefill is done (queue).
         sent = max(self.now, self.ready.get(q["sid"], 0.0))
+        if self.arrivals is not None:
+            # Open loop: at its arrival, after its session's previous round,
+            # and not before the line ahead of it (the replay sends in order).
+            sent = max(sent, self.arrivals[j])
+        busy = self.p_free > sent
+        self.cur = j
+        self.ca_admit(sent)
         # The signal of the session's previous round (its end + signal_ms)
         # reaches the prefill side before this request's lookup does.
         self.deliver(sent + cost["signal_ms"])
@@ -592,14 +775,36 @@ class Sim:
                 self.sts[chains[P - 1]] = "busy"
         wait_until = max((self.ssd_pending[c] for c in chains[H:P]
                           if c in self.ssd_pending and c not in self.dram), default=0.0)
-        Dn = sum(1 for c in chains[H:P] if c in self.dram)
-        Xn = P - H - Dn
         a, b_new, b_hbm, b_dram, b_ssd = cost["pre"]["excl" if self.excl else "incl"]
-        pre = a + (b_new * (n - P * B) + (b_hbm * H + b_dram * Dn + b_ssd * Xn) * B) / 1000
+
+        def split():
+            dn = sum(1 for c in chains[H:P] if c in self.dram)
+            pre = a + (b_new * (n - P * B) + (b_hbm * H + b_dram * dn + b_ssd * (P - H - dn)) * B) / 1000
+            return dn, P - H - dn, pre
+
+        Dn, Xn, pre = split()
+        if self.ca and busy and self.arrivals is not None:
+            # Queued behind a prefill: its SSD-only chains (HBM's too: the
+            # workers do not know HBM) are read into DRAM until it starts.
+            todo = [c for c in chains[:P] if c not in self.dram and c in self.ssd]
+            got = self.ca_prefetch(todo, sent + a, max(sent + pre, self.p_free))
+            for c in todo[:got]:
+                self.dput(c, self.ca_rank(c))
+            self.denforce()
+            self.stats["ca_queued"] += 1
+            self.stats["ca_prefetched"] += got
+            Dn, Xn, pre = split()
+        if self.s == "beladyx":
+            # Its blocks end up in HBM, the one copy.
+            for c in chains:
+                self.dram.pop(c, None)
         start = max(sent + pre, self.p_free, wait_until)
         queue = start - sent - pre
         self.deliver(start)
         self.settle(start)
+        self.ca_admit(start)
+        if self.ca and Xn:
+            self.fg.append((start, start + self.M.load_ms(Dn * B, Xn * B)))
         own = set(chains[:H])
         for c in chains[:H]:
             if self.hbm.get(c) == "cached":
@@ -658,9 +863,10 @@ class Sim:
             e2e -= a + (b_new * (n - p) + b_pre * p) / 1000
         done = start + blocked + e2e
         self.p_free = done
+        self.ca_admit(done)
         first = done + cost["pull_ms"] + cost["pull_ms_per_ktok"] * n / 1000 + cost["tpot"]
         end = first + max(0, q["out"] - 1) * cost["tpot"]
-        self.now = first + cost["dispatch_ms"]
+        self.now = sent if self.arrivals is not None else first + cost["dispatch_ms"]
         self.ready[q["sid"]] = end
         self.release(q, F, end + cost["signal_ms"])
         if self.reserve:
@@ -677,9 +883,11 @@ class Sim:
         ordv = next(self.ord)
         for k, c in enumerate(full):
             self.order[c] = (ordv, k)
-        if self.s == "belady":
+        if self.s in BELADY:
             for k, c in enumerate(full):
                 self.order_next[c] = q["next_use"][k]
+        if self.ca:
+            self.ca_release(q["i"])
         if not self.excl:
             if self.s in ("incl", "incp"):
                 self.track(q, full, arrival)
@@ -688,7 +896,9 @@ class Sim:
                 seq = next(self.seq)
                 if self.s == "lru":
                     r = 0.0
-                elif self.s == "belady":
+                elif self.s == "ca":
+                    r = self.ca_rank(c)
+                elif self.s in BELADY:
                     u = q["next_use"][k]
                     r = -FAR if u is None else -float(u)
                 elif self.s == "incl":
@@ -698,7 +908,8 @@ class Sim:
                 if c not in self.hbm and self.hfree() <= 0:
                     self.evict_cached(1)
                 self.hset(c, "cached", (r, seq))
-                self.dput(c, self.drank(c))
+                if self.s != "beladyx":
+                    self.dput(c, self.drank(c))
                 self.ssd.add(c)
             self.denforce()
             self.release_states(q, full)
@@ -724,13 +935,13 @@ class Sim:
             if c in self.sts:
                 self.state_let_go(c)
         end = full[-1]
-        if self.s in ("lru", "belady") and q["next_use"][len(full) - 1] is None:
+        if self.s in ("lru", "ca", *BELADY) and q["next_use"][len(full) - 1] is None:
             self.state_let_go(end)
         else:
             self.state_hold(end)
 
     def run(self):
-        if self.s == "belady":
+        if self.s in BELADY:
             self.order_next = {}
         return [self.step(q) for q in self.reqs]
 

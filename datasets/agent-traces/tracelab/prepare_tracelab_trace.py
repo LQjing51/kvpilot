@@ -44,6 +44,7 @@ Usage:
 import argparse
 import gzip
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime
@@ -51,9 +52,25 @@ from datetime import datetime
 # mooncake_trace_replay.py expands every hash id into this many tokens.
 BLOCK = 512
 
+# Bash labels follow kvpilot_signal._bash_label (the SWE-smith labels), applied
+# to TraceLab's command skeleton: programs and separators, no arguments or
+# quotes. Subcommands whose output is a line or two at most, so they move the
+# response length by nothing: kvpilot_signal's set plus echo and sleep, which
+# Claude Code chains as separators and waits.
+SILENT = {"cd", "chmod", "chown", "mkdir", "rmdir", "rm", "touch", "mv", "cp",
+          "export", "ln", "kill", "pkill", "echo", "sleep"}
+# Stepped over to the command they run.
+WRAPPER = {"timeout", "sudo", "nohup", "env", "xargs", "stdbuf", "nice", "source", "."}
+# kvpilot_signal's: a version suffix on these carries no signal.
+VERSIONED = ("python", "pytest", "pip", "gcc", "g++", "clang", "node", "ruby",
+             "perl", "php", "java", "javac", "gfortran")
+# The skeleton has no quotes, so `;` and `&` separate commands as `&&` does
+# (kvpilot_signal splits on `&&` alone: SWE-smith's `;` sit inside `python -c`).
+SEPARATORS = {"&&", ";", "&"}
+
 
 def tool_label(tool):
-    """The call type; Bash is split by its leading executable.
+    """The call type; Bash by the programs it runs, silent ones removed.
 
     `<assign>` becomes `(assign)`: the label is rendered into `<function=NAME>`
     and read back with `<function=([^>\\s]+)>`, which would cut at `>`.
@@ -61,9 +78,44 @@ def tool_label(tool):
     name = tool.get("tool_name") or "?"
     if name != "Bash":
         return _wire_safe(name)
-    words = (tool.get("command_skeleton") or "").split()
-    head = words[0].strip(";|&") if words else ""
-    return f"Bash:{_wire_safe(head)}" if head else "Bash"
+    skeleton = tool.get("command_skeleton") or ""
+    return f"Bash:{_wire_safe(bash_label(skeleton))}" if skeleton.split() else "Bash"
+
+
+def bash_label(skeleton):
+    """The programs a command runs, one per subcommand, joined by `+`; silent
+    ones removed unless every one is, then all but `cd`."""
+    heads, seg = [], []
+    for w in skeleton.split() + [";"]:
+        if w in SEPARATORS:
+            head = _segment_head(seg)
+            if head:
+                heads.append(head)
+            seg = []
+        else:
+            seg.append(w)
+    if not heads:
+        return "?"
+    loud = [h for h in heads if h not in SILENT]
+    if loud:
+        return "+".join(loud)
+    keep = list(dict.fromkeys(h for h in heads if h != "cd"))
+    return "+".join(keep) or "cd"
+
+
+def _segment_head(words):
+    """The program one subcommand runs (a pipeline's first), or None.
+    Placeholders (`<assign>`, `<substitution>`, ...) run no program."""
+    for w in words:
+        if w.startswith("<") or w in ("|", "||") or w in WRAPPER:
+            continue
+        if w == "python-script":
+            return "python"
+        for base in VERSIONED:
+            if w.startswith(base) and re.fullmatch(r"-?\d+(\.\d+)*", w[len(base):]):
+                return base
+        return w
+    return None
 
 
 def _wire_safe(name):

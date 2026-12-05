@@ -171,14 +171,19 @@ MasterService::MasterService(const MasterServiceConfig& config)
     if (placement_name == "inclusive-safe-reqwise") {
         kvp_mode_ = KvpMode::kInclusive;
     } else if (placement_name == "inclusive-penalty-reqwise" ||
-               placement_name == "belady") {
+               placement_name == "belady" ||
+               placement_name == "cachedattention") {
         // Belady sends FAR - next use as the penalty: the farthest goes first.
+        // CachedAttention sends FAR - arrival for a waiting request's chunks,
+        // 0 for the rest (then release order, as LRU).
         kvp_mode_ = KvpMode::kInclusivePenalty;
     } else if (placement_name == "exclusive-penalty-reqwise" ||
                placement_name == "exclusive-penalty-reqwise-unblocking" ||
-               placement_name == "exclusive-penalty-blockwise-unblocking") {
+               placement_name == "exclusive-penalty-blockwise-unblocking" ||
+               placement_name ==
+                   "exclusive-penalty-blockwise-unblocking-noevict") {
         // The others differ only on the prefill side (lending HBM, per-block
-        // tiers and penalties).
+        // tiers and penalties, placing within the space left).
         kvp_mode_ = KvpMode::kExclusive;
     } else if (!placement_name.empty()) {
         throw std::invalid_argument("KVPILOT_PLACEMENT=" + placement_name);

@@ -7,6 +7,7 @@
 |---|---|---|
 | `GET_HBM_POOL_DISTRIBUTION` | `false` | HBM block 分布采样，写 `LOG_DIR/hbm-pool-<role>-<pid>.jsonl` |
 | `KVPILOT_LOAD_STALL` | `false` | 每次 prefill 的 load 阻塞计量，**只打日志不写文件** |
+| `KVPILOT_SNAPSHOT_EVERY` | 空（关） | 每 n 行 trace 打一次 HBM / DRAM 里各有哪些块（含两层都有的副本），见下文「HBM / DRAM 快照」 |
 
 **exposed load time / GPU stall 只有一种测法**：`KVPILOT_LOAD_STALL` 打出的 `gpu_stall`，它对照
 的真值是「warm 只发 prefix、HBM / DRAM / SSD 三个测试各用一份不同的、长度相同的 suffix hash」
@@ -142,6 +143,14 @@ CPU 不阻塞，它看不到 GPU 侧的等待；SSD 路径它把被计算掩盖�
 - **前提是一次 forward 只有一条 prefill。** 同一 forward 里有多条在加载的 prefill 时，
   每条都会记整步，按请求求和会重复计。
 
+**放开 batch 的臂（strata、exclbb，见 kv-placement.md）要去重**：同一步合并成一次加载的请求，
+LMCache 的 `KVPilot load req=A+B+C ...` 行把它们的 id 用 `+` 连在一起，按这一行分组、每组只数一次，
+就得到系统总量。`paper-figure/Eval-EXP1-batch/exposed_load.py <prefill-0.log[.gz]>` 做这件事，顺带打印
+命中分布。SWE Qwen3-30B RPM 300：KVPilot batch=1 两种算法都是 5.79 s（去重对一次一条的臂没有副作用），
+KVPilot 开 batch 7.81 → 5.31 s，strata 45.73 → 35.91 s。去重后只有**总量**准确：几个请求确实在同时等
+同一批数据，摊回单个请求没有意义，要按请求的 breakdown 得让 scheduler 按步记一行。命中（`prompt` /
+`hit` / `dram`，SSD 占比来自每个请求自己的 `prelookup retrieve` 行）本来就按请求记，不受影响。
+
 **TP 之间逐窗口取 max，再求和**（`KVOutputAggregator`）：各 rank 持有每层的一个分片，每层
 经 all-reduce 锁步，一个窗口让整步多花的是最慢那个 rank 的空闲；这时别的 rank 在 NCCL
 里等它，计算流不空闲，不计。所以 `gpu_stall = Σ_窗口 max_rank`。「每个 rank 先求和再取 max」
@@ -215,6 +224,28 @@ prefix`，三个测试都算并写自己的 suffix（日志里各有一行 `Stor
 - **不是 `step()` 阻塞后重新发射 attention 的空隙**：窗口的结束 event 排在 `WaitEvent(done_[i])`
   之后，要等第 i 层 scatter 完才完成；`submitted_ > i` 只表示 H2D 已入队，CPU 醒来时这一层的 H2D
   还在跑，attention 早已排在后面。
+
+## HBM / DRAM 快照（`KVPilot snapshot` 行）
+
+回答「此刻两层一共装了多少不同的块，其中多少是副本」（inclusive 对 exclusive，Eval-EXP3）。只对跟踪 session 的策略
+（inclusive、exclusive）生效，`vllm/v1/core/kvpilot_snapshot.py`：
+
+```
+KVPilot snapshot line=L hbm=N hbm_untracked=U dram=D both=B tracked=T hbm_need={...} dram_need={...} all_need={...} query_ms=X
+```
+
+- 时机：trace 行号是 n 的倍数的请求释放块（`KVCacheManager.free` 里 `track` 之后）时打一行。
+- 范围：策略跟踪过的所有块（释放过的请求的整块 prompt，块 = LMCache chunk，`Claims.lmc`）。
+- `hbm`：HBM 块池里还缓存着的（在用、pin 住、held、空闲队列里的都算）；没被跟踪过的缓存块（还在 prefill 的请求的）只计 `hbm_untracked`。
+- `dram`：Mooncake 里有完整内存副本的 chunk。scheduler 经 lookup 通道问 rank 0 的 lookup server
+  （`lmcache.v1.kvpilot_placement.dram_resident`），它对每个 chunk 的 TP0 最后一层 key 调一次
+  `batch_get_replica_desc`，查完立即 `batch_unpin_memory_replicas`（查询会 pin 内存副本）。写和淘汰按整组，只查一层就够，
+  但不能查第 0 层：SSD 命中 load-through 进 DRAM 时，开头几层的读常早于副本分配、没挂上（见「SSD 命中 load-through 进
+  DRAM」），这些 chunk 第 0 层不在 DRAM、其余层在。Eval-EXP3 第一次按第 0 层查，inclusive 的 DRAM 少数了一半。
+- `both`：两层都有，即 inclusive 的副本。两层合计不同的块 = `hbm + dram − both`。
+- `*_need`：这些块的 session 需要它在哪层（`kvpilot_claims`：认领它的 head 里最快的那层），`pending` = 还有认领者没收到判据，
+  `none` = 没人认领（session 结束或被取代后没人再要）。`all_need` 是所有跟踪过的块。
+- 查询期间 scheduler 停着，`query_ms` 是这段时间。
 
 ## load time（`KVPilot load` 行）
 

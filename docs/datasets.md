@@ -68,8 +68,17 @@ id 不跨 session 共享。
 `tool_result`），再减去文件第一条请求的。间隔保持原样；整个文件横跨数千小时，按真实时间
 回放不可行，要配 `--time-scale`，或之后重新生成时间轴。
 
-**tool_calls**：工具名，Bash 按开头的可执行文件细分成 `Bash:cd` 之类。尖括号换成圆括号
-（`<assign>` → `(assign)`）：label 会被渲染进 `<function=NAME>` 再用
+**tool_calls**：工具名；Bash 按它运行的程序细分，规则同 SWE 的 `kvpilot_signal._bash_label`，作用在
+TraceLab 的 `command_skeleton`（只有程序名和分隔符）上：按 `&&` / `;` / `&` 切段（skeleton 没有引号，`;`
+是真的分隔），每段取第一个程序（跳过 `<assign>` 等占位符和 `timeout` / `sudo` / `source` 等包装，
+`python-script` 记 `python`），去掉 cd、rm、mkdir 等只输出一两行的命令（`kvpilot_signal.SILENT` 加 echo、
+sleep），剩下的用 `+` 连，如 `cd && git && git` → `Bash:git+git`；全是这类命令时保留除 cd 外的，只剩 cd 才记
+`Bash:cd`。2026-11-26 之前只取第一个词，99.99% 的 cd 命令后面还串着别的程序，都被记成 `Bash:cd`；
+当天按新规则重新生成了 `tracelab_mooncake.jsonl`、`tracelab_all.jsonl`、`tracelab_mooncake_interleaved.jsonl`
+和 `paper-figure/algorithm/resp_length_dist_tracelab.json`（只有 `tool_calls` 变），之前由它们派生的
+`datasets/req-priority-trace/tracelab_reqprio.jsonl`、`paper-figure/Eval-EXP1/exp1_{tracelab,tl_rand}.jsonl`
+还是旧标签。
+尖括号换成圆括号（`<assign>` → `(assign)`）：label 会被渲染进 `<function=NAME>` 再用
 `<function=([^>\s]+)>` 读回，`>` 会把它截断。
 
 默认只写按时间最早的 2000 条（`--num-requests`，0 = 全部）。筛选和截断在全量上做完再取前

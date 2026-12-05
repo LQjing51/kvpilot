@@ -97,6 +97,10 @@ class SsdLayerwiseLoader {
   // Blocks until every write-back copy of start() number `gen` is done (or
   // a later start() has begun, which implies it). False if that load failed.
   bool wait_writeback(const int64_t gen);
+  // Whether the current load still has SSD reads to issue or in flight (the
+  // disks are busy for it); false once they are all done, while its layers
+  // may still be on their way to the GPU.
+  bool reading();
 
  private:
   struct Read {

@@ -468,6 +468,9 @@ class LMCacheConnectorMetadata(KVConnectorMetadata):
     # requests freed since the last step, for the Mooncake master's tail-first
     # eviction (kvpilot_placement.set_order; rank 0 sends them).
     kvx_order: list[tuple[list, int]] = field(default_factory=list)
+    # KVPilot exclusive unblocking with prealloc: the held blocks (LMCache
+    # chunk hashes) to keep DRAM replicas allocated for, when the list changed.
+    kvx_prealloc: Optional[list] = None
 
     @_lmcache_nvtx_annotate
     def add_request(self, req_meta: ReqMeta) -> None:
@@ -704,12 +707,19 @@ class LMCacheConnectorV1Impl:
         # the worker side writes them out with an Evictor.
         self._kvx_evict: dict[str, dict] = {}
         self._kvx_evictor: Optional[kvpilot_exclusive.Evictor] = None
+        # Prealloc: the latest held-block list (scheduler side); the DRAM
+        # replicas allocated for it, shared by the evictor and the writer
+        # (worker side).
+        self._kvx_prealloc_want: Optional[list] = None
+        self._kvx_prealloc: Optional[kvpilot_exclusive.Prealloc] = None
         # Release order for the Mooncake master: queued on the scheduler side,
         # sent by rank 0's worker off the forward thread.
         self._kvx_order: list[tuple[list, int]] = []
         self._kvx_order_seq = 0
         self._kvx_order_pool: Optional[ThreadPoolExecutor] = None
         self._requests_priority: dict[str, int] = {}
+        # Exclusive placement: request id -> the HBM prefix its lookup saw.
+        self._kvx_lookup_hbm: dict[str, int] = {}
         self._invalid_block_ids: set[int] = set()
 
     def _check_legacy_register_kv_caches(self) -> None:
@@ -772,6 +782,18 @@ class LMCacheConnectorV1Impl:
             chunk_hashes, tiers, penalties
         )
 
+    def kvpilot_dram_resident(self, chunk_hashes: list[int]) -> list[bool]:
+        """KVPilot snapshot (scheduler side): which chunks have a memory
+        replica in Mooncake.
+
+        Args:
+            chunk_hashes: LMCache chunk hashes.
+
+        Returns:
+            One flag per chunk.
+        """
+        return self.lookup_client.kvpilot_dram_resident(chunk_hashes)
+
     def kvpilot_chunk_hashes(
         self, request_id: str, token_ids: list[int], n: int
     ) -> Optional[list[int]]:
@@ -787,6 +809,12 @@ class LMCacheConnectorV1Impl:
             The hashes, or None if the prompt has fewer full chunks.
         """
         return self.lookup_client.kvpilot_chunk_hashes(request_id, token_ids, n)
+
+    def kvpilot_hit_tiers(self, request_id: str) -> Optional[tuple[int, int]]:
+        """KVPilot strata (scheduler side): (DRAM chunks, SSD chunks) of a
+        looked-up request's hit, None when its lookup is gone. A chunk counts
+        as SSD when any of its layers loads from there."""
+        return self.lookup_client.kvp_tiers.get(request_id)
 
     def kvpilot_exclusive_submit(self, job: dict) -> None:
         """KVPilot exclusive placement (scheduler side): send `job` to every
@@ -816,6 +844,35 @@ class LMCacheConnectorV1Impl:
             evict: "hashes" (LMCache chunk hashes), "block_ids", "dram_pen".
         """
         self._kvx_evict[request_id] = evict
+
+    def kvpilot_exclusive_prealloc(self, chunk_hashes: list) -> None:
+        """KVPilot exclusive unblocking (scheduler side): the held blocks, next
+        to be lent or demoted, that every worker keeps DRAM replicas
+        allocated for; the latest list rides the next step's metadata.
+
+        Args:
+            chunk_hashes: LMCache chunk hashes of the blocks, in lend order.
+        """
+        self._kvx_prealloc_want = list(chunk_hashes)
+
+    def kvpilot_prefetch(self, request_id: str, chunk_hashes: list[int]) -> None:
+        """KVPilot CachedAttention (scheduler side): every worker reads the
+        values of these chunks only SSD holds into DRAM, before the queued
+        request `request_id` runs (lmcache.v1.kvpilot_cachedattention).
+
+        Args:
+            request_id: The queued request (its lookup id).
+            chunk_hashes: LMCache chunk hashes of its full prompt chunks.
+        """
+        self.lookup_client.kvpilot_prefetch(request_id, chunk_hashes)
+
+    def _kvx_pool(self) -> "kvpilot_exclusive.Prealloc":
+        """Worker side: this rank's preallocated DRAM replicas (empty unless
+        the scheduler sends a list)."""
+        if self._kvx_prealloc is None:
+            assert self.lmcache_engine is not None
+            self._kvx_prealloc = kvpilot_exclusive.Prealloc(self.lmcache_engine)
+        return self._kvx_prealloc
 
     @property
     def lookup_server(self):
@@ -1000,7 +1057,7 @@ class LMCacheConnectorV1Impl:
             if self._kvx_writer is None:
                 assert self.lmcache_engine is not None
                 self._kvx_writer = kvpilot_exclusive.ExclusiveWriter(
-                    self.lmcache_engine, kvcaches
+                    self.lmcache_engine, kvcaches, self._kvx_pool()
                 )
             for job in metadata.kvx_jobs:
                 self._kvx_writer.submit(job)
@@ -1020,6 +1077,7 @@ class LMCacheConnectorV1Impl:
         attn_metadata = forward_context.attn_metadata
         if attn_metadata is None:
             logger.debug("In connector.start_load_kv, but the attn_metadata is None")
+            self._kvx_want(metadata)
             return
 
         assert self.lmcache_engine is not None
@@ -1030,6 +1088,17 @@ class LMCacheConnectorV1Impl:
             if request.load_spec is None or not request.load_spec.can_load:
                 continue
             last_idx = idx
+
+        loading = [
+            r for r in metadata.requests if r.load_spec is not None and r.load_spec.can_load
+        ]
+        if len(loading) > 1 and self.use_layerwise and not self.enable_blending:
+            # Batched steps (Strata, exclusive with max_num_seqs > 1): one
+            # layerwise load for all of them, or each would wait for the one
+            # before (the C++ loaders take one load at a time).
+            self._start_load_batch(metadata, loading, kvcaches)
+            self._kvx_want(metadata)
+            return
 
         for idx, request in enumerate(metadata.requests):
             # Update metrics for all requests that have a load_spec
@@ -1049,7 +1118,9 @@ class LMCacheConnectorV1Impl:
                 if not self.use_layerwise or self.enable_blending:
                     raise RuntimeError("KVPilot: lent HBM blocks need the layerwise load")
                 if self._kvx_evictor is None:
-                    self._kvx_evictor = kvpilot_exclusive.Evictor(self.lmcache_engine)
+                    self._kvx_evictor = kvpilot_exclusive.Evictor(
+                        self.lmcache_engine, self._kvx_pool()
+                    )
                 evict = self._kvx_evictor.prepare(request.req_id, request.kvpilot_evict)
 
             tokens = request.token_ids
@@ -1138,6 +1209,75 @@ class LMCacheConnectorV1Impl:
                         slot_mapping[:lmcache_cached_tokens],
                     )
                     self._invalid_block_ids.update(missing_blocks)
+
+        self._kvx_want(metadata)
+
+    def _start_load_batch(
+        self,
+        metadata: LMCacheConnectorMetadata,
+        loading: list,
+        kvcaches: list,
+    ) -> None:
+        """A batched step (KVPILOT_STRATA, or exclusive placement with
+        max_num_seqs > 1) with several loading requests: their prelookup plans
+        as one layerwise load (LMCacheEngine.retrieve_layers_batch), one
+        retriever for wait_for_layer_load. HBM blocks lent to any of them
+        (exclusive unblocking) are copied out first, in one go.
+
+        Args:
+            metadata: The step's connector metadata.
+            loading: Its requests whose load_spec can load.
+            kvcaches: vLLM's paged KV.
+        """
+        assert self.lmcache_engine is not None
+        for request in metadata.requests:
+            if request.load_spec is not None:
+                self._stats_monitor.update_interval_vllm_hit_tokens(
+                    request.load_spec.vllm_cached_tokens
+                )
+                self._stats_monitor.update_interval_prompt_tokens(len(request.token_ids))
+        items = []
+        evicts = []
+        for request in loading:
+            evict = None
+            if request.kvpilot_evict is not None:
+                if self._kvx_evictor is None:
+                    self._kvx_evictor = kvpilot_exclusive.Evictor(
+                        self.lmcache_engine, self._kvx_pool()
+                    )
+                evict = self._kvx_evictor.prepare(request.req_id, request.kvpilot_evict)
+                evicts.append(evict)
+            tokens = request.token_ids
+            slot_mapping = request.slot_mapping.to(self.device)
+            assert len(tokens) == len(slot_mapping)
+            cached = request.load_spec.lmcache_cached_tokens
+            token_mask = torch.ones(len(tokens), dtype=torch.bool)
+            token_mask[
+                : request.load_spec.vllm_cached_tokens
+                // self._lmcache_chunk_size
+                * self._lmcache_chunk_size
+            ] = False
+            items.append({
+                "req_id": request.req_id,
+                "tokens": tokens[:cached],
+                "mask": token_mask[:cached],
+                "slot_mapping": slot_mapping[:cached],
+                "slot_mapping_cpu": request.slot_mapping[:cached],
+                "evict": evict,
+            })
+        retriever = self.lmcache_engine.retrieve_layers_batch(items, kvcaches, sync=True)
+        # NOTE: retrieve for two layers at the first layer
+        next(retriever)
+        next(retriever)
+        self.layerwise_retrievers.append(retriever)
+        for evict in evicts:
+            self._kvx_evictor.finish(evict)
+
+    def _kvx_want(self, metadata: LMCacheConnectorMetadata) -> None:
+        """The step's preallocation list goes to the pool after its lends and
+        writes took their replicas (the list no longer names those blocks)."""
+        if metadata.kvx_prealloc is not None:
+            self._kvx_pool().want(metadata.kvx_prealloc)
 
     def record_failed_blocks(
         self,
@@ -1627,6 +1767,18 @@ class LMCacheConnectorV1Impl:
         # lookup_client is always initialized for scheduler role
         assert self.lookup_client is not None
 
+        if num_computed_tokens < self._kvx_lookup_hbm.get(req_id, 0):
+            # Exclusive placement: the lookup sourced the chunks HBM covered
+            # as having no copy below (address 0, never loaded). HBM holds
+            # less of this prompt than it did then -- a block it matched was
+            # lent to another request's load, which wrote it down -- so the
+            # load would start inside those chunks. Look again.
+            logger.info(
+                "KVPilot lookup again req=%s: HBM prefix %d -> %d",
+                req_id, self._kvx_lookup_hbm[req_id], num_computed_tokens,
+            )
+            self.lookup_client.clear_lookup_status(req_id)
+
         if (
             num_external_hit_tokens := self.lookup_client.lookup_cache(lookup_id=req_id)
         ) != -1:
@@ -1667,6 +1819,8 @@ class LMCacheConnectorV1Impl:
                     **(request_configs or {}),
                     kvpilot_cache_use.HBM_TOKENS_KEY: num_computed_tokens,
                 }
+                if self._kvx_enabled:
+                    self._kvx_lookup_hbm[req_id] = num_computed_tokens
                 if cache_use_control is not None:
                     request_configs[kvpilot_cache_use.CONTROL_KEY] = cache_use_control
                 if cache_use_max is not None:
@@ -1898,6 +2052,8 @@ class LMCacheConnectorV1Impl:
             meta.kvx_jobs, self._kvx_outbox = self._kvx_outbox, []
         if self._kvx_order:
             meta.kvx_order, self._kvx_order = self._kvx_order, []
+        if self._kvx_prealloc_want is not None:
+            meta.kvx_prealloc, self._kvx_prealloc_want = self._kvx_prealloc_want, None
 
         for finished_req_id in scheduler_output.finished_req_ids:
             self._request_trackers.pop(finished_req_id, None)
@@ -1921,6 +2077,7 @@ class LMCacheConnectorV1Impl:
             if load_spec is not None:
                 lmcache_cached_tokens = load_spec.lmcache_cached_tokens
             request_priority = self._requests_priority.pop(request.req_id, 0)
+            self._kvx_lookup_hbm.pop(request.req_id, None)
 
             skip_save = force_skip_save or (
                 self.config.priority_limit is not None

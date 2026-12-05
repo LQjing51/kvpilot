@@ -98,9 +98,12 @@ export MC_TCP_ENABLE_CONNECTION_POOL=1
 # KVPilot placement (vllm/v1/core/kvpilot_placement.py): empty = LRU (on a
 # hybrid model, given KVPILOT_BELADY_TRACE, it holds end states as Belady
 # does), belady (needs KVPILOT_BELADY_TRACE, the replayed trace, and no signal),
-# inclusive-safe-reqwise, inclusive-penalty-reqwise, exclusive-penalty-reqwise,
-# exclusive-penalty-reqwise-unblocking or exclusive-penalty-blockwise-unblocking
-# (all but LRU need KVPILOT_TIME_COEFFS_PATH on the prefill side too: tiers
+# cachedattention (no signal; needs KVPILOT_CA_PREFETCH_GIB, each prefill
+# rank's DRAM for prefetching queued requests; on a hybrid model it holds end
+# states as LRU does), inclusive-safe-reqwise, inclusive-penalty-reqwise, exclusive-penalty-reqwise,
+# exclusive-penalty-reqwise-unblocking, exclusive-penalty-blockwise-unblocking
+# or exclusive-penalty-blockwise-unblocking-noevict (it reads the master's DRAM
+# use from KVPILOT_MOONCAKE_METRICS, dynamo_script.sh sets it) (all but LRU need KVPILOT_TIME_COEFFS_PATH on the prefill side too: tiers
 # and penalties come from the time model). The prefill engine,
 # LMCache and mooncake_master (dynamo_script.sh starts it with this env) all
 # read it. With a strategy set, the decode side reports each finished turn's
@@ -111,8 +114,17 @@ export MC_TCP_ENABLE_CONNECTION_POOL=1
 export KVPILOT_PLACEMENT="${KVPILOT_PLACEMENT:-}"
 case "$KVPILOT_PLACEMENT" in
     ""|belady|inclusive-safe-reqwise) ;;
+    cachedattention)
+        [[ -n "${KVPILOT_CA_PREFETCH_GIB:-}" ]] || {
+            echo "ERROR: $KVPILOT_PLACEMENT needs KVPILOT_CA_PREFETCH_GIB" >&2
+            exit 1; }
+        export KVPILOT_CA_PREFETCH_GIB ;;
     inclusive-penalty-reqwise|exclusive-penalty-reqwise) ;;
     exclusive-penalty-reqwise-unblocking|exclusive-penalty-blockwise-unblocking) ;;
+    exclusive-penalty-blockwise-unblocking-noevict)
+        [[ -n "${KVPILOT_MOONCAKE_METRICS:-}" && -n "${MOONCAKE_EVICTION_HIGH_WATERMARK:-}" ]] || {
+            echo "ERROR: $KVPILOT_PLACEMENT needs KVPILOT_MOONCAKE_METRICS and MOONCAKE_EVICTION_HIGH_WATERMARK" >&2
+            exit 1; } ;;
     *) echo "ERROR: unknown KVPILOT_PLACEMENT=$KVPILOT_PLACEMENT" >&2; exit 1 ;;
 esac
 export KVPILOT_ONLINE_PREDICT="${KVPILOT_ONLINE_PREDICT:-0}"
@@ -126,6 +138,9 @@ if [[ -n "$KVPILOT_PLACEMENT" && "$KVPILOT_ONLINE_PREDICT" == 0 ]]; then
 fi
 if [[ "$KVPILOT_PLACEMENT" == belady ]]; then
     kvpilot_inputs=(KVPILOT_BELADY_TRACE)
+fi
+if [[ "$KVPILOT_PLACEMENT" == cachedattention ]]; then
+    kvpilot_inputs=()
 fi
 if [[ -n "$KVPILOT_PLACEMENT" ]]; then
     for v in "${kvpilot_inputs[@]}"; do

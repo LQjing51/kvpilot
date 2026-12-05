@@ -117,9 +117,17 @@ class PdConnector(MultiConnector):
             chunk_hashes, tiers, penalties
         )
 
+    def kvpilot_dram_resident(self, chunk_hashes) -> list:
+        """KVPilot snapshot: chunks' DRAM residency via the offloading connector."""
+        return self._connectors[0].kvpilot_dram_resident(chunk_hashes)
+
     def kvpilot_chunk_hashes(self, request_id: str, token_ids, n: int):
         """KVPilot: chunk names from the offloading connector."""
         return self._connectors[0].kvpilot_chunk_hashes(request_id, token_ids, n)
+
+    def kvpilot_hit_tiers(self, request_id: str):
+        """KVPilot strata: where the offloading connector's lookup found the hit."""
+        return self._connectors[0].kvpilot_hit_tiers(request_id)
 
     def kvpilot_exclusive_submit(self, job: dict) -> None:
         """KVPilot exclusive placement: jobs ride the offloading connector's metadata."""
@@ -132,6 +140,14 @@ class PdConnector(MultiConnector):
     def kvpilot_exclusive_evict(self, request_id: str, evict: dict) -> None:
         """KVPilot exclusive unblocking: blocks lent to a load ride its metadata."""
         self._connectors[0].kvpilot_exclusive_evict(request_id, evict)
+
+    def kvpilot_exclusive_prealloc(self, chunk_hashes) -> None:
+        """KVPilot exclusive unblocking: held blocks to keep DRAM replicas for."""
+        self._connectors[0].kvpilot_exclusive_prealloc(chunk_hashes)
+
+    def kvpilot_prefetch(self, request_id: str, chunk_hashes) -> None:
+        """KVPilot CachedAttention: a queued request's SSD -> DRAM prefetch."""
+        self._connectors[0].kvpilot_prefetch(request_id, chunk_hashes)
 
     # ==============================
     # Worker-side methods

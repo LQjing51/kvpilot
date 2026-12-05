@@ -37,7 +37,8 @@ to fit (not the whole prompt), taking blocks from the back:
   * Suffix chunk (computed, at most one prefill chunk): takes free blocks
     first, the reserve included. After every signal and every allocation,
     held blocks are demoted in the background until `reserve` blocks (one
-    prefill chunk) are free again, so a long prompt's next chunk finds
+    prefill chunk, a hybrid model's state blocks included) are free again,
+    so a long prompt's next chunk finds
     them; if it does not yet, it skips the step instead of being preempted.
   * Prefix (loaded): takes only free blocks above the reserve and borrows
     held blocks for the rest (`lend`). They are handed out first, so they
@@ -46,6 +47,20 @@ to fit (not the whole prompt), taking blocks from the back:
     layer's copy (LMCache kvpilot_exclusive.Evictor).
   An admission that cannot fit even so (its chunk past the free blocks
   before the reserve is refilled, too few held blocks) waits as above.
+
+Two other answers to a short allocation keep the same reserve, for comparison
+(kvpilot_placement.SHORTFALLS): `wait` never lends, so the admission waits as
+under exclusive; `drop` frees the held blocks it lacks without writing them
+(admissions and later chunks alike), and their next turn recomputes them.
+
+No-evict (exclusive-penalty-blockwise-unblocking-noevict): a signal does not
+put blocks in the lowest safe tiers and leave the full ones to evict; it
+places them within the space the tiers have left (kvpilot_blockwise.fit):
+HBM while _NOEVICT_HBM_FREE blocks stay free, DRAM in what the Mooncake
+master's watermark leaves (its metrics, minus the DRAM writes in flight), SSD
+anywhere. A turn with no next turn loses its DRAM copies at once, so DRAM
+holds only what someone needs. Evictions after placement (lend, the reserve,
+the master's spills) are as blockwise.
 """
 
 from __future__ import annotations
@@ -53,7 +68,10 @@ from __future__ import annotations
 import heapq
 import itertools
 import math
+import os
+import threading
 import time
+import urllib.request
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any
@@ -70,6 +88,51 @@ logger = init_logger(__name__)
 _LOG_EVERY_S = 30.0
 # Blocks per demotion job.
 _DEMOTE_BATCH = 64
+# No-evict: HBM blocks a signal's placement leaves free (Qwen3.8 at Eval-EXP1
+# capacity, simulated, blocks admissions with one prefill chunk's), and how
+# often the master's DRAM use is read.
+_NOEVICT_HBM_FREE = 128
+_DRAM_POLL_S = 0.05
+
+
+class _DramUse:
+    """The Mooncake master's DRAM use, (allocated, capacity) bytes over all
+    segments as its eviction counts them, from its metrics; read once, then
+    every _DRAM_POLL_S on a thread of its own, off the scheduler's path."""
+
+    def __init__(self, url: str) -> None:
+        self._url = url
+        self._error: Exception | None = None
+        self._value = self._read()
+        threading.Thread(target=self._run, name="kvpilot-dram-use", daemon=True).start()
+
+    def value(self) -> tuple[float, float]:
+        """The last reading. Raises if reading has failed since."""
+        if self._error is not None:
+            raise RuntimeError(f"KVPilot no-evict: reading {self._url}") from self._error
+        return self._value
+
+    def _run(self) -> None:
+        while True:
+            time.sleep(_DRAM_POLL_S)
+            try:
+                self._value = self._read()
+            except Exception as e:
+                self._error = e
+                return
+
+    def _read(self) -> tuple[float, float]:
+        with urllib.request.urlopen(self._url, timeout=2.0) as resp:
+            text = resp.read().decode()
+        vals = {}
+        for line in text.splitlines():
+            parts = line.split()
+            name = parts[0].split("{")[0] if len(parts) == 2 else ""
+            if name in ("master_allocated_bytes", "master_total_capacity_bytes"):
+                vals[name] = float(parts[1])
+        if len(vals) != 2 or not vals["master_total_capacity_bytes"]:
+            raise RuntimeError(f"no DRAM use in {self._url}")
+        return vals["master_allocated_bytes"], vals["master_total_capacity_bytes"]
 
 
 @dataclass
@@ -78,6 +141,7 @@ class _Job:
     pinned: list[Any]  # job pins: the blocks the write reads
     stored: list[tuple[Any, Any]]  # (block, hash) written below
     dropped: list[Any]  # hashes whose DRAM copy the job removes
+    dram_writes: int = 0  # blocks it writes to DRAM
 
 
 class ExclusivePlacement:
@@ -85,13 +149,50 @@ class ExclusivePlacement:
 
     def __init__(self, block_pool, block_size: int, reserve: int = 0,
                  model: kvpilot_blockwise.TimeModel | None = None,
-                 blockwise: bool = False) -> None:
+                 blockwise: bool = False, shortfall: str = "lend",
+                 noevict: bool = False, prealloc: int = 0, maxhbm: bool = False) -> None:
         """`reserve` > 0: unblocking, keeping that many blocks free. `model`:
         tiers and penalties from this time model and the signal's suffix
         distribution instead of the signal's tier and times; `blockwise`:
-        per block (needs `model`)."""
+        per block (needs `model`). `shortfall`: what a short allocation does
+        under unblocking (kvpilot_placement.SHORTFALLS). `noevict`: a signal
+        places within the space left (blockwise unblocking; reads
+        KVPILOT_MOONCAKE_METRICS and MOONCAKE_EVICTION_HIGH_WATERMARK, and
+        needs set_block_bytes). `prealloc` > 0 (unblocking, shortfall lend):
+        the workers keep DRAM replicas allocated for that many held blocks,
+        the next to be lent or demoted, so a lend copies without PutStart.
+        `maxhbm`: blockwise with kvpilot_blockwise.place_maxhbm's layout."""
         if blockwise and model is None:
             raise ValueError("KVPilot blockwise placement needs a time model")
+        if noevict and not (blockwise and reserve):
+            raise ValueError("KVPilot no-evict needs blockwise unblocking")
+        if maxhbm and not blockwise or maxhbm and noevict:
+            raise ValueError("KVPilot maxhbm needs blockwise without no-evict")
+        self._noevict = noevict
+        self._maxhbm = maxhbm
+        # No-evict: the master's metrics (read from bind on), its eviction
+        # watermark, a block's bytes over every TP rank's values, and the
+        # blocks jobs in flight write to DRAM (not allocated there yet).
+        self._dram_use: _DramUse | None = None
+        self._watermark = (
+            float(os.environ["MOONCAKE_EVICTION_HIGH_WATERMARK"]) if noevict else 0.0
+        )
+        self._block_bytes = 0
+        self._dram_pending = 0
+        if shortfall not in kvpilot_placement.SHORTFALLS or (
+            shortfall != "lend" and (not reserve or blockwise)
+        ):
+            raise ValueError(f"KVPilot shortfall={shortfall!r} needs reqwise unblocking")
+        self._shortfall = shortfall
+        if prealloc and (not reserve or shortfall != "lend"):
+            raise ValueError("KVPilot prealloc needs unblocking with shortfall lend")
+        self._prealloc = prealloc
+        # The held blocks' LMCache hashes last sent for preallocation, and
+        # whether that list still waits for a step's metadata.
+        self._prealloc_sent: list[int] | None = None
+        self._prealloc_unsent = False
+        # Whether HBM is near a shortfall (see keep_reserve).
+        self._prealloc_on = False
         self._pool = block_pool
         self._queue = block_pool.free_block_queue
         self._block_size = block_size
@@ -123,17 +224,54 @@ class ExclusivePlacement:
         self.stats: Counter = Counter()
         self._last_log = time.monotonic()
         if reserve:
-            logger.info("KVPilot exclusive unblocking: reserve=%d blocks", reserve)
+            logger.info("KVPilot exclusive unblocking: reserve=%d blocks shortfall=%s "
+                        "prealloc=%d blocks", reserve, shortfall, prealloc)
 
     def bind(self, connector) -> None:
         """The scheduler-side KV connector that names chunks and carries jobs
-        to the workers."""
+        to the workers (no-evict: the prefill side, so its DRAM use is read
+        from now on)."""
         self._connector = connector
+        if self._noevict:
+            url = os.environ["KVPILOT_MOONCAKE_METRICS"]
+            self._dram_use = _DramUse(url)
+            logger.info("KVPilot exclusive no-evict: DRAM use from %s, watermark %.2f, "
+                        "HBM placement leaves %d blocks free", url, self._watermark,
+                        _NOEVICT_HBM_FREE)
+
+    @property
+    def noevict(self) -> bool:
+        return self._noevict
+
+    def set_block_bytes(self, nbytes: int) -> None:
+        """No-evict: a block's DRAM bytes, every layer of every TP rank."""
+        self._block_bytes = nbytes
+        logger.info("KVPilot exclusive no-evict: %d bytes per block in DRAM", nbytes)
+
+    @property
+    def connector(self):
+        return self._connector
+
+    @property
+    def claims(self) -> Claims:
+        return self._claims
 
     def busy(self) -> bool:
         """Whether jobs are in flight: the engine must keep stepping to hear
         them finish."""
         return bool(self._jobs)
+
+    def needs_step(self) -> bool:
+        """Whether the engine must step with nothing to run: jobs in flight,
+        or a preallocation list that only a step's metadata takes to the
+        workers (a list changed by the signal of the last request before an
+        idle gap would otherwise reach them with the next admission's lend,
+        too late)."""
+        return self.busy() or self._prealloc_unsent
+
+    def metadata_built(self) -> None:
+        """The step's connector metadata carries the latest list."""
+        self._prealloc_unsent = False
 
     def writing(self, h) -> bool:
         """Whether a job in flight is writing block `h` below."""
@@ -169,11 +307,15 @@ class ExclusivePlacement:
             raise RuntimeError(f"KVPilot signal for {request_id}: no suffix")
         elif self._blockwise:
             n = len(self._claims.pending(request_id).hashes)
-            h, d, x = kvpilot_blockwise.place(self._model, n, suffix)
+            place = kvpilot_blockwise.place_maxhbm if self._maxhbm else kvpilot_blockwise.place
+            h, d, x = place(self._model, n, suffix)
             head = self._claims.signal(
                 request_id, "B", time_ms, ["HBM"] * h + ["DRAM"] * d + ["SSD"] * x
             )
             head.dist, head.layout = suffix, [h, d, x]
+            if self._noevict:
+                self._fit(head)
+                h, d, x = head.layout
             self._set_dram_pen(head)
             self.stats["placed_hbm"] += h
             self.stats["placed_dram"] += d
@@ -198,6 +340,12 @@ class ExclusivePlacement:
     def unblocking(self) -> bool:
         return self._reserve > 0
 
+    @property
+    def drops(self) -> bool:
+        """Whether a short allocation drops held blocks (shortfall `drop`):
+        an admission with nothing to load makes room too."""
+        return self._shortfall == "drop"
+
     def lend(self, request_id: str, need: int, loaded_blocks: int,
              computed) -> int:
         """Unblocking, before allocating an admission that needs `need` free
@@ -219,12 +367,17 @@ class ExclusivePlacement:
             loaded_blocks: Whole blocks its connector load fills.
             computed: Its HBM prefix hits (held, but about to be its own).
 
+        Shortfall `wait` lends nothing; `drop` frees the held blocks the free
+        ones lack without writing them (`drop`), whatever the request loads.
+
         Returns:
-            How many blocks were lent.
+            How many blocks were lent (dropped).
         """
         short = need - self._pool.get_num_free_blocks()
-        if short <= 0:
+        if short <= 0 or self._shortfall == "wait":
             return 0
+        if self._shortfall == "drop":
+            return self.drop(short, computed)
         plan = self._plan_held(short, computed, lend=True) if short <= loaded_blocks else []
         if len(plan) < short:
             self.stats["lend_no_fit"] += 1
@@ -247,22 +400,61 @@ class ExclusivePlacement:
 
     def keep_reserve(self) -> None:
         """Unblocking: after a signal or an allocation, demote held blocks in
-        the background until `reserve` blocks are free (in flight counts)."""
+        the background until `reserve` blocks are free (in flight counts).
+        With `prealloc`, then name the held blocks next in line (the order
+        lending and demoting take them) for the workers to keep DRAM replicas
+        allocated for, when that list changed -- only near a shortfall: from
+        free blocks within `prealloc` of the reserve until past twice that.
+        With HBM to spare nothing is lent and the replicas would only churn
+        on the master and the workers."""
         if self._reserve:
             self.stats["reserve_demote"] += self.demote(
                 self._reserve - self._pool.get_num_free_blocks()
             )
+        if self._prealloc:
+            free = self._pool.get_num_free_blocks()
+            if free < self._reserve + self._prealloc:
+                self._prealloc_on = True
+            elif free >= self._reserve + 2 * self._prealloc:
+                self._prealloc_on = False
+            want = [self._claims.lmc[h] for _, h, _, _ in
+                    self._plan_held(self._prealloc, (), lend=True)] if self._prealloc_on else []
+            if want != self._prealloc_sent:
+                self._prealloc_sent = want
+                self._prealloc_unsent = True
+                self._connector.kvpilot_exclusive_prealloc(want)
+                self.stats["prealloc_updates"] += 1
 
-    def chunk_short(self) -> None:
-        """Unblocking: a running prefill's next chunk does not fit yet. It
-        skips this step (no preemption, which would drop what it computed)
-        while the reserve is refilled."""
+    def chunk_short(self, short: int) -> bool:
+        """Unblocking: a running prefill's next chunk is `short` blocks short.
+        Shortfall `drop` frees that many held blocks and returns True (retry
+        the allocation); otherwise the chunk skips this step (no preemption,
+        which would drop what it computed) while the reserve is refilled."""
+        if self._shortfall == "drop" and self.drop(short, ()):
+            return True
         self.stats["chunk_wait"] += 1
         self.keep_reserve()
+        return False
+
+    def drop(self, short: int, own) -> int:
+        """Shortfall `drop`: free `short` held blocks, cheapest to expose first
+        as `demote` picks and never the request's own prefix hits (`own`),
+        without writing their KV below. All or nothing; returns how many."""
+        plan = self._plan_held(short, own, lend=False)
+        if len(plan) < short:
+            self.stats["drop_no_fit"] += 1
+            return 0
+        for b, h in self._commit_held(plan):
+            if not self._free(b, h):
+                raise RuntimeError(f"KVPilot: dropped block {b.block_id} was in use")
+        self.stats["drop_reqs"] += 1
+        self.stats["dropped"] += short
+        return short
 
     def on_job_done(self, job_id: str) -> None:
         """Every TP rank finished `job_id`: unpin and drop HBM copies now safe below."""
         job = self._jobs.pop(job_id)
+        self._dram_pending -= job.dram_writes
         for h in job.dropped:
             self._dropping[h] -= 1
             if not self._dropping[h]:
@@ -337,8 +529,14 @@ class ExclusivePlacement:
             if want is None:
                 # No next turn: nothing is written.
                 if lower == "DRAM":
-                    # First to demote to SSD when DRAM fills up.
-                    zero.append(i)
+                    if self._noevict:
+                        # Nobody needs the DRAM copy: its room is free now.
+                        drop.append(i)
+                        self._drop_dram(h)
+                        lower = self._lower.get(h)
+                    else:
+                        # First to demote to SSD when DRAM fills up.
+                        zero.append(i)
                 (free_now if lower is None else now_release).append((b, h))
                 continue
             if lower == want or (want == "SSD" and h in self._ssd):
@@ -519,6 +717,30 @@ class ExclusivePlacement:
             heapq.heapify(live)
             self._cand = live
 
+    def _fit(self, head) -> None:
+        """No-evict: head's layout within the space left. HBM: at most what
+        leaves _NOEVICT_HBM_FREE blocks free once the rest has gone down
+        (its blocks are pinned in HBM already). DRAM: the blocks the master's
+        watermark leaves, less the DRAM writes in flight, plus head's blocks
+        already there. Moves the claims of the blocks whose tier changes."""
+        n = len(head.hashes)
+        allocated, capacity = self._dram_use.value()
+        dram_free = int((self._watermark * capacity - allocated) // self._block_bytes)
+        own = sum(1 for h in head.hashes if self._lower.get(h) == "DRAM")
+        hmax = self._pool.get_num_free_blocks() + n - _NOEVICT_HBM_FREE
+        dmax = dram_free - self._dram_pending + own
+        old = list(head.layout)
+        h, d, x = kvpilot_blockwise.fit(self._model, n, head.dist, hmax, dmax)
+        for i, tier in enumerate(["HBM"] * h + ["DRAM"] * d + ["SSD"] * x):
+            if head.block_tiers[i] != tier:
+                self._claims.move(head, i, tier)
+        head.layout = [h, d, x]
+        if head.layout != old:
+            self.stats["fit_changed"] += 1
+            self.stats["fit_hbm_up"] += max(0, h - old[0])
+            self.stats["fit_hbm_down"] += max(0, old[0] - h)
+            self.stats["fit_to_ssd"] += max(0, x - old[2])
+
     def _set_dram_pen(self, head) -> None:
         """Blockwise: each DRAM block's penalty under head's current layout."""
         h, d, x = head.layout
@@ -566,8 +788,9 @@ class ExclusivePlacement:
         dropped = [blocks[i].block_hash for i in drop]
         self._dropping.update(dropped)
         self._jobs[job_id] = _Job(
-            demote, written, [(b, b.block_hash) for b in written], dropped
+            demote, written, [(b, b.block_hash) for b in written], dropped, len(dram)
         )
+        self._dram_pending += len(dram)
         self._writing.update(b.block_hash for b in written)
         self._connector.kvpilot_exclusive_submit({
             "id": job_id,

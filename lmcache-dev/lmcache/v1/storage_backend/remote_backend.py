@@ -233,6 +233,11 @@ class RemoteBackend(StorageBackendInterface):
         """
         return self.connection.kvpilot_set_group_placement(groups, tiers, penalties_ms)
 
+    def kvpilot_memory_resident(self, keys: List[str]) -> List[int]:
+        """KVPilot snapshot: per Mooncake key 1 if a complete memory replica
+        exists, else 0."""
+        return self.connection.kvpilot_memory_resident(keys)
+
     def batched_local_sources(self, keys: List[CacheEngineKey]) -> Optional[tuple]:
         """Per key, (DRAM host address in this process or 0, same-host SSD
         (file, value offset, size) or ("", 0, 0)); None if the connector does

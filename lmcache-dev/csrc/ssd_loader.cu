@@ -486,6 +486,11 @@ bool SsdLayerwiseLoader::wait_writeback(const int64_t gen) {
   return wb_done_gen_ >= gen && wb_failed_gen_ < gen;
 }
 
+bool SsdLayerwiseLoader::reading() {
+  std::lock_guard<std::mutex> lk(mu_);
+  return error_.empty() && (next_read_ < reads_.size() || inflight_ > 0);
+}
+
 std::chrono::steady_clock::time_point SsdLayerwiseLoader::reserve_bandwidth(
     const int64_t bytes) {
   const auto now = std::chrono::steady_clock::now();

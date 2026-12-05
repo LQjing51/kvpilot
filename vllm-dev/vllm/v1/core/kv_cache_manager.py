@@ -11,9 +11,16 @@ from vllm.distributed.kv_events import BlockStored, KVCacheEvent
 from vllm.logger import init_logger
 from vllm.v1.core.kv_cache_coordinator import get_kv_cache_coordinator
 from vllm.v1.core.kv_cache_metrics import KVCacheMetricsCollector
-from vllm.v1.core import kvpilot_hbm_snapshot, kvpilot_placement
+from vllm.v1.core import (
+    kvpilot_hbm_snapshot,
+    kvpilot_placement,
+    kvpilot_snapshot,
+    kvpilot_strata,
+)
 from vllm.v1.core.kv_cache_utils import KVCacheBlock
 from vllm.v1.core.kvpilot_belady import BeladyPlacement
+from vllm.v1.core.kvpilot_cachedattention import CachedAttentionPlacement
+from vllm.v1.core.kvpilot_strata import StrataPlacement
 from vllm.v1.core.kvpilot_time_model import TimeModel
 from vllm.v1.core.kvpilot_exclusive import ExclusivePlacement
 from vllm.v1.core.kvpilot_inclusive import InclusivePlacement, full_prompt_blocks
@@ -32,6 +39,7 @@ from vllm.v1.request import Request
 logger = init_logger(__name__)
 
 _SAMPLE_POOL = kvpilot_hbm_snapshot.enabled()
+_SNAPSHOT_EVERY = kvpilot_snapshot.every()
 
 
 @dataclass
@@ -175,7 +183,13 @@ class KVCacheManager:
             for group in kv_cache_config.kv_cache_groups
         )
         strategy = kvpilot_placement.strategy()
+        kvpilot_placement.shortfall(strategy)
+        kvpilot_placement.prealloc(strategy)
+        layout = kvpilot_placement.layout(strategy)
+        blocking = kvpilot_placement.blocking(strategy)
         logger.info("KVPilot placement=%s", strategy or "lru")
+        if strategy == kvpilot_placement.EXCLUSIVE_BLOCKWISE:
+            logger.info("KVPilot blockwise layout=%s blocking=%d", layout, blocking)
         # KVPilot places prompt chunks: the full-attention group's blocks. A
         # hybrid model's linear-attention groups hold per-request states.
         attn_gids = [
@@ -208,10 +222,18 @@ class KVCacheManager:
             kvpilot_placement.EXCLUSIVE,
             kvpilot_placement.EXCLUSIVE_UNBLOCKING,
             kvpilot_placement.EXCLUSIVE_BLOCKWISE,
+            kvpilot_placement.EXCLUSIVE_NOEVICT,
         )
-        if (state_gids or exclusive) and hash_block_size != scheduler_block_size:
+        strata = kvpilot_strata.enabled()
+        if strata and strategy:
+            raise ValueError(f"KVPilot: KVPILOT_STRATA runs on LRU, not {strategy}")
+        if (
+            state_gids or exclusive or strategy == kvpilot_placement.CACHEDATTENTION
+            or strata
+        ) and hash_block_size != scheduler_block_size:
             raise ValueError(
-                f"KVPilot: hybrid and exclusive hits need block hashes per block, got "
+                f"KVPilot: hybrid and exclusive hits and CachedAttention's waiting "
+                f"blocks need block hashes per block, got "
                 f"hash block {hash_block_size}, block {scheduler_block_size}"
             )
         self.kvpilot_block = scheduler_block_size
@@ -220,7 +242,7 @@ class KVCacheManager:
         if strategy:
             self.block_pool.free_block_queue.set_state_groups(state_gids)
         model = None
-        if strategy in kvpilot_placement.MODEL:
+        if strategy in kvpilot_placement.MODEL or (strata and kvpilot_strata.tiered()):
             path = os.environ["KVPILOT_TIME_COEFFS_PATH"]
             model = TimeModel.load(path, scheduler_block_size)
             if model.chunk != max_num_batched_tokens:
@@ -238,15 +260,23 @@ class KVCacheManager:
                 self.block_pool, scheduler_block_size, model=model
             )
         elif strategy in (
-            kvpilot_placement.EXCLUSIVE_UNBLOCKING, kvpilot_placement.EXCLUSIVE_BLOCKWISE
+            kvpilot_placement.EXCLUSIVE_UNBLOCKING, kvpilot_placement.EXCLUSIVE_BLOCKWISE,
+            kvpilot_placement.EXCLUSIVE_NOEVICT,
         ):
-            # Free blocks a signal keeps: one prefill chunk.
+            # Free blocks a signal keeps: one prefill chunk, its KV and, on a
+            # hybrid model, a new state block per state group (mamba align).
+            # Blocking (the ablation's): none.
+            reserve = -(-max_num_batched_tokens // scheduler_block_size) + len(state_gids)
             self.kvpilot = ExclusivePlacement(
                 self.block_pool,
                 scheduler_block_size,
-                reserve=-(-max_num_batched_tokens // scheduler_block_size),
+                reserve=0 if blocking else reserve,
                 model=model,
-                blockwise=strategy == kvpilot_placement.EXCLUSIVE_BLOCKWISE,
+                blockwise=strategy != kvpilot_placement.EXCLUSIVE_UNBLOCKING,
+                shortfall=kvpilot_placement.shortfall(strategy),
+                noevict=strategy == kvpilot_placement.EXCLUSIVE_NOEVICT,
+                prealloc=kvpilot_placement.prealloc(strategy),
+                maxhbm=layout == "maxhbm",
             )
         elif strategy in (kvpilot_placement.INCLUSIVE, kvpilot_placement.INCLUSIVE_PENALTY):
             self.kvpilot = InclusivePlacement(
@@ -259,6 +289,20 @@ class KVCacheManager:
             self.kvpilot = BeladyPlacement(
                 self.block_pool, scheduler_block_size,
                 os.environ["KVPILOT_BELADY_TRACE"],
+            )
+        elif strategy == kvpilot_placement.CACHEDATTENTION:
+            # End states on a hybrid model as LRU holds them.
+            trace = os.environ.get("KVPILOT_BELADY_TRACE") if state_gids else None
+            logger.info("KVPilot CachedAttention end states held by trace: %s", trace)
+            self.kvpilot = CachedAttentionPlacement(
+                self.block_pool, scheduler_block_size, self.kvpilot_attn_gid, trace
+            )
+        elif strata:
+            trace = os.environ.get("KVPILOT_BELADY_TRACE") if state_gids else None
+            logger.info("KVPilot strata end states held by trace: %s", trace)
+            self.kvpilot = StrataPlacement(
+                self.block_pool, scheduler_block_size, self.kvpilot_attn_gid, trace,
+                kvpilot_strata.ratio(), model, kvpilot_strata.keep(),
             )
         else:
             # LRU: only the release order, for the master's tail-first eviction;
@@ -695,13 +739,25 @@ class KVCacheManager:
             else None
         )
         self.coordinator.free(request.request_id)
-        if blocks is not None:
+        # A preempted request is not done: it comes back and finishes later,
+        # and only a finished prompt becomes its session's head.
+        if blocks is not None and request.is_finished():
             self.kvpilot.track(
                 request.request_id,
                 (blocks[self.kvpilot_attn_gid],),
                 request.prompt_token_ids,
                 self.kvpilot_end_states.pop(request.request_id, None),
             )
+            line = kvpilot_hbm_snapshot.req_line(request.request_id)
+            if (
+                _SNAPSHOT_EVERY
+                and line > 0
+                and line % _SNAPSHOT_EVERY == 0
+                and getattr(self.kvpilot, "claims", None) is not None
+            ):
+                kvpilot_snapshot.log(
+                    line, self.block_pool, self.kvpilot.claims, self.kvpilot.connector
+                )
 
     def kvpilot_take_end_state(self, request: Request) -> None:
         """Hybrid models: take a finished request's state at its prompt's last

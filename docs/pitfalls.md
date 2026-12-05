@@ -138,6 +138,11 @@ TP 2（GPU 0–3）上没出现过。
 **`pkill -f <pattern>` 会杀掉执行它的 ssh 自己**：`ssh host 'pkill -f run_check.sh; ...'` 的命令行里就有这个模式，
 后面的命令不会执行。按 PID 杀。
 
+**批量跑实验时，每组服务要单独成进程组**：dynamo 的启动脚本（`launch_utils.sh` 的 `wait_any_exit`）在任一 worker
+退出时 `kill -TERM 0`，信号发给整个进程组。外层队列脚本若和服务同组（例如 `setsid nohup bash run_all.sh` 让它当了
+组长），一组的 P 挂掉就连带杀掉队列和后面所有组，回放进程成了孤儿自己跑完，日志里看不到任何报错行。每组用
+`setsid -w bash run_ab.sh ...` 起（`paper-figure/Eval-EXP1-new/run_exp1new.sh`；2026-11-25 第一次开跑时踩到）。
+
 **`scp` 到 Taiji-GPU 不通**（`Connection closed`），用 `base64 | ssh ... base64 -d`。
 
 **本机没有 matplotlib**，作图要在 GPU 机器上跑。

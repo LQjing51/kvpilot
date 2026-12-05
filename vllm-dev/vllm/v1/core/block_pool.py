@@ -13,7 +13,7 @@ from vllm.distributed.kv_events import (
     KVCacheEvent,
 )
 from vllm.logger import init_logger
-from vllm.v1.core import kvpilot_hbm_snapshot, kvpilot_placement
+from vllm.v1.core import kvpilot_hbm_snapshot, kvpilot_placement, kvpilot_strata
 from vllm.v1.core.kv_cache_metrics import KVCacheMetricsCollector
 from vllm.v1.core.kv_cache_utils import (
     BlockHash,
@@ -173,7 +173,11 @@ class BlockPool:
         # Free block queue that constructs and manipulates a doubly linked
         # list of free blocks (including eviction candidates when caching is
         # enabled).
-        if kvpilot_placement.strategy() != kvpilot_placement.LRU:
+        # Strata keeping the waiting requests' blocks (KVPILOT_STRATA_KEEP)
+        # keys them as CachedAttention does, so it needs the keyed queue too.
+        if kvpilot_placement.strategy() != kvpilot_placement.LRU or (
+            kvpilot_strata.enabled() and kvpilot_strata.keep()
+        ):
             self.free_block_queue = FreeKVCacheClassQueue(self.blocks)
         else:
             self.free_block_queue = FreeKVCacheBlockQueue(self.blocks)
