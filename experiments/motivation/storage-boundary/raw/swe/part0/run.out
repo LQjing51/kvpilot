@@ -1,0 +1,12 @@
+[12:33:03] setup agent-request-safe-swe (1P1D, GPU_MEM_UTIL=0.9, KVPILOT_SSD_READ_GIBPS=off)
+[12:36:08] repo-code check: 1
+[12:36:08] mooncake:       2 Starting periodic task with interval: 100ms 
+[12:36:08] disk free 10T
+[12:36:08] trace 7640 requests
+[13:23:20] main done (7640 ok, 0 err)
+failed checks none; retrying [2]=0 [4]=0 (0 lines, 0 requests)
+[13:23:26] errors: 0
+[13:23:26] mooncake: Mem Storage: 91.03 GB / 400.00 GB (22.8%)  Eviction: Success/Attempts=23/23
+[13:23:26] ssd used: 2.9T
+[13:23:41] part done (agent-request-safe-swe)
+[13:23:41] all done (swe)

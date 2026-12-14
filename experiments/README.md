@@ -1,6 +1,6 @@
 # 实验索引
 
-主实验保留本地原始数据 `raw/`、运行说明、`plot.py` 和 PDF。重画不依赖论文仓库。
+主实验的原始数据 `raw/`、运行说明、`plot.py` 和 PDF 均随仓库保存。重画不依赖论文仓库。
 
 端到端实验直接回放 [common/rpm/](common/rpm/) 下的 `<模型>/<RPM>/exp1new_<swe|tracelab>.jsonl`，例如 [SWE / Q30 / 180 RPM](common/rpm/q30/180/exp1new_swe.jsonl)。两份不带回放时间的基础 trace 在 [common/](common/)。重建输入才需要 [datasets/](../datasets/README.md) 的全量数据。
 
@@ -18,14 +18,6 @@
 
 ```bash
 python3 plot.py
-```
-
-`raw/` 是本地归档，不随 Git 推送。换机器时从已有归档按原路径恢复。可在仓库根目录单独打包或解包：
-
-```bash
-tar -czf ../kvpilot-raw.tar.gz experiments/*/raw experiments/motivation/*/raw
-# 在干净的目标仓库根目录
-tar -xzf ../kvpilot-raw.tar.gz
 ```
 
 `plot.py` 仅离线计算并写本目录的 PDF。重新采集请另用一份干净工作区，避免覆盖历史输入。GPU 端配置见 [benchmark](../docs/benchmark.md)，一个节点一次只跑一个实验。

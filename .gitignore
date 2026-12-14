@@ -3,15 +3,12 @@ __pycache__/
 *.pyc
 .ruff_cache/
 
-# Raw downloads, too large for GitHub; see docs/datasets.md for sources.
+# SWE source conversations stay local; the full trace is tracked as .jsonl.gz.
 datasets/agent-traces/swe-smith-trajectories/swe_smith_all.jsonl
 datasets/agent-traces/swe-smith-trajectories/swe_full.jsonl
-datasets/agent-traces/tracelab/tracelab_all.jsonl
-datasets/agent-traces/tracelab/syfi_coding_trace.jsonl.gz
 datasets/bailian-trace/
 
-# Local benchmark archives. Keep portable replay inputs in Git.
-/experiments/**/raw/
+# Track main experiments' raw/ inputs, not alternate runs or test logs.
 /experiments/**/raw-*/
 /utils/ssd_load_check/logs/
 /utils/hybrid_check/logs/

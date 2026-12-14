@@ -1,0 +1,6 @@
+bench tier=ssd gpus=[6, 7] io_threads=64 inflight_mb=256 (median of 3)
+bench tokens=  4096 ssd=  0.38GiB load=    39.7ms first_layer=  3.25ms bw=  9.45GiB/s c=  9.69ms/Ktok
+bench tokens=  8192 ssd=  0.75GiB load=    73.6ms first_layer=  4.69ms bw= 10.19GiB/s c=  8.98ms/Ktok
+bench tokens= 16384 ssd=  1.50GiB load=   128.8ms first_layer=  6.48ms bw= 11.65GiB/s c=  7.86ms/Ktok
+bench tokens= 32768 ssd=  3.00GiB load=   251.0ms first_layer= 14.24ms bw= 11.95GiB/s c=  7.66ms/Ktok
+bench tokens= 65536 ssd=  6.00GiB load=   490.1ms first_layer= 19.42ms bw= 12.24GiB/s c=  7.48ms/Ktok

@@ -7,10 +7,10 @@
 （`utils/trace_order/make_order.py` 产出，见下面「发送顺序」）。两条都另有全量版，SWE 还有按
 session 挑出的子集，都是各自预处理脚本的产物。
 
-| 目录 | 原始数据（gitignore） | 预处理脚本 | 产物 | 重排版 |
+| 目录 | 原始数据 | 预处理脚本 | 产物 | 重排版 |
 |---|---|---|---|---|
-| `tracelab/` | `syfi_coding_trace.jsonl.gz` | `prepare_tracelab_trace.py` | `tracelab_mooncake.jsonl`；`tracelab_all.jsonl`（全量，gitignore） | `tracelab_mooncake_interleaved.jsonl`、`tracelab_mooncake_poisson.jsonl` |
-| `swe-smith-trajectories/` | `swe_smith_all.jsonl` | `prepare_swe_trace.py` | `swe_full.jsonl`（全量，gitignore）。`swe_mooncake.jsonl`、`swe_hbm1to2.jsonl`（HBM : DRAM safe ≈ 1:2 的子集）、`swe_hbm1to2_ssdmax.jsonl`（1:2 且 SSD safe 尽量多，303 GiB）2026-11-22 本地已删，按下文命令可重新生成；GPU 上仍有 | `swe_mooncake_interleaved.jsonl`、`swe_hbm1to2_budget220.jsonl` 本地同样已删（`utils/trace_order` 可重新生成）；`swe_mooncake_poisson.jsonl`；`swe_hbm1to2_budget260.jsonl`（子集按 KV 预算并发，模拟 SSD 10.3% / 15.5%） |
+| `tracelab/` | `syfi_coding_trace.jsonl.gz` | `prepare_tracelab_trace.py` | `tracelab_mooncake.jsonl`；`tracelab_all.jsonl`（全量） | `tracelab_mooncake_interleaved.jsonl`、`tracelab_mooncake_poisson.jsonl` |
+| `swe-smith-trajectories/` | `swe_smith_all.jsonl`（仅本地） | `prepare_swe_trace.py` | `swe_full.jsonl`（全量，gzip 入库）。`swe_mooncake.jsonl`、`swe_hbm1to2.jsonl`（HBM : DRAM safe ≈ 1:2 的子集）、`swe_hbm1to2_ssdmax.jsonl`（1:2 且 SSD safe 尽量多，303 GiB）2026-11-22 本地已删，按下文命令可重新生成；GPU 上仍有 | `swe_mooncake_interleaved.jsonl`、`swe_hbm1to2_budget220.jsonl` 本地同样已删（`utils/trace_order` 可重新生成）；`swe_mooncake_poisson.jsonl`；`swe_hbm1to2_budget260.jsonl`（子集按 KV 预算并发，模拟 SSD 10.3% / 15.5%） |
 
 在各自目录下直接 `python3 prepare_*.py`，参数都有默认值。
 
@@ -89,7 +89,7 @@ sleep），剩下的用 `+` 连，如 `cd && git && git` → `Bash:git+git`；�
 **`tracelab_all.jsonl` 是 `--num-requests 0`（全量）**：读入 665,453 个 round / 5,319 个 claude
 session，剔除 round 0 prefix>0 的 3,120 个、input 未严格递增的 190 个，63 个 session 因超长截掉尾部
 7,178 轮，写出 47,270 条请求 / 2,009 个 session / 13,235 GiB（不同整块），时间跨度 7,035 小时。前
-2000 行与 `tracelab_mooncake.jsonl` 逐字节相同。约 11 s，74 MB，gitignore。
+2000 行与 `tracelab_mooncake.jsonl` 逐字节相同。约 11 s，74 MB。
 
 ## SWE-smith
 
@@ -125,7 +125,7 @@ Qwen3-30B-A3B BF16）；`--sessions FILE` 只处理列出的 traj_id，其余当
   形态的。2026-11-09 换成前缀树算 `prefix_length` 后重新生成，与库里的逐字节相同，约 20 s。
 - **`swe_full.jsonl` 是 `--num-requests 0`（全量）**：701,515 条请求 / 23,144 条轨迹（剔除强制终止
   的 956 条，无截断）/ 55,735 GiB，round 0 跨轨迹命中 ≥ 1 块的 16,636 条（同一 instance 有多条
-  轨迹）。10 核 Mac 约 74 min，397 MB，gitignore。
+  轨迹）。10 核 Mac 约 74 min，397 MB，仓库中保存为 `swe_full.jsonl.gz`。
 - **`swe_hbm1to2.jsonl` 是 `--sessions` 挑出的 368 条轨迹**：6,026 条请求 / 420 GiB，按
   request-safe 实测的经验概率估计 HBM safe : DRAM safe ≈ 1:2（全量是 1:5.5），挑法、校验和这批
   session 偏轻的程度见 [utils/trace_select/README.md](../utils/trace_select/README.md)。
@@ -208,10 +208,10 @@ TraceLab 唯一 KV 是 DRAM 的 4.5 倍，所以够。到达率按各自实测�
 **开在线判据前得先把查表重新生成出来。** 两个 validator 读的是旧的中间格式，恢复后要改成
 读 `*_mooncake.jsonl`。
 
-## 原始数据不入库
+## 原始数据来源
 
-两个原始下载太大（GitHub 单文件上限 100MB），已 gitignore，新 clone 后按需重新下载；
-预处理脚本和产物在库里。
+TraceLab 原始下载和两份全量 trace 已入库。新克隆后按[数据集说明](../datasets/README.md)解压 SWE 全量 trace 即可使用。
+只有从头运行 SWE 预处理才需另行准备 `swe_smith_all.jsonl`。
 
 | 文件 | 来源 |
 |---|---|

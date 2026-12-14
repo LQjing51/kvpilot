@@ -1,0 +1,68 @@
+[09:09:13] setup safe-suffix-boundary (GPU_MEM_UTIL=0.9)
+GPU 0: 0 MiB used
+GPU 1: 0 MiB used
+GPU 2: 0 MiB used
+GPU 3: 0 MiB used
+GPU 4: 0 MiB used
+GPU 5: 0 MiB used
+GPU 6: 0 MiB used
+GPU 7: 0 MiB used
+Removing Mooncake SSD offload dirs under /root/kvpilot-ssd
+Starting mooncake_master on port 50052...
+Starting dynamo disagg_router (proxy port 8000)...
+  Script: /root/kvpilot/dynamo-dev/examples/backends/vllm/launch/disagg_lmcache.sh
+  Logs:   /root/kvpilot/vllm-dev/examples/disaggregated/lmcache/disagg_prefill_lmcache_v1/dynamo-log/safe-suffix-boundary-logs/ (disagg_router.log + per-worker logs)
+Waiting for frontend /v1/models to list registered workers...
+  /v1/models is populated. (255s)
+{"object":"list","data":[{"id":"/root/models/Qwen/Qwen3-30B-A3B-Instruct-2507","object":"model","created":1793697212,"owned_by":"nvidia","context_window":262144}]}
+[2m2026-11-03T09:13:33.044629Z[0m [32m INFO[0m [2mdynamo_runtime::distributed[0m[2m:[0m Initializing KV store discovery backend: Etcd(http://localhost:2379)
+[2m2026-11-03T09:13:33.046579Z[0m [32m INFO[0m [2mdynamo_runtime::pipeline::network::manager[0m[2m:[0m Initializing NetworkManager with TCP request plane [3mmode[0m[2m=[0mtcp [3mhost[0m[2m=[0m100.77.135.186 [3mport[0m[2m=[0mOS-assigned
+[2m2026-11-03T09:13:33.058705Z[0m [32m INFO[0m [2mdynamo_runtime::distributed[0m[2m:[0m TCP response stream server using OS-assigned port
+[2m2026-11-03T09:13:33.559929Z[0m [32m INFO[0m [2mdynamo_runtime::runtime[0m[2m:[0m Runtime shutdown initiated
+[2m2026-11-03T09:13:33.560015Z[0m [32m INFO[0m [2mdynamo_runtime::runtime[0m[2m:[0m Phase 1: Cancelling endpoint shutdown token
+[2m2026-11-03T09:13:33.560058Z[0m [32m INFO[0m [2mdynamo_runtime::runtime[0m[2m:[0m Phase 2: Waiting for graceful endpoints to complete
+[2m2026-11-03T09:13:33.560061Z[0m [32m INFO[0m [2mdynamo_runtime::runtime[0m[2m:[0m Active graceful endpoints: 0
+[2m2026-11-03T09:13:33.560063Z[0m [32m INFO[0m [2mdynamo_runtime::runtime[0m[2m:[0m Phase 3: Connections to backend services will now be disconnected
+[2m2026-11-03T09:13:33.560154Z[0m [33m WARN[0m [2mdynamo_runtime::pipeline::network::egress::push_router[0m[2m:[0m Instance removal watcher stream ended; reconnecting [3mendpoint[0m[2m=[0mgenerate
+  Prefill IDs: 7668681950017959574 7668681950017959578
+  Decode IDs:  7668681950017959576 7668681950017959580
+Warming all 4 prefill x decode NIXL pairs...
+[2m2026-11-03T09:13:33.561515Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561553Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561557Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561560Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561562Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561564Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561567Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561587Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561590Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561592Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561594Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561596Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561598Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561601Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561603Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+[2m2026-11-03T09:13:33.561605Z[0m [31mERROR[0m [2mdynamo_runtime::storage::kv[0m[2m:[0m KeyValueStoreManager.watch failed adding existing key to channel [3mbucket_name[0m[2m=[0m"v1/instances" [3merr[0m[2m=[0mchannel closed
+  [1/4] warmed prefill=7668681950017959574 decode=7668681950017959576 request_id=95f73ea8-7039-4b80-b3ba-7f4bce675cb6
+  [2/4] warmed prefill=7668681950017959574 decode=7668681950017959580 request_id=37064862-d243-436f-88d7-32b31a24304d
+  [3/4] warmed prefill=7668681950017959578 decode=7668681950017959576 request_id=f6011786-8a8f-4566-88c2-08a6d27119f8
+  [4/4] warmed prefill=7668681950017959578 decode=7668681950017959580 request_id=3722b609-4096-466a-b1fd-6e4031fdb649
+All 4 prefill x decode NIXL pairs are ready.
+Waiting for workers to mount segments with mooncake_master...
+  mooncake segment registration OK. (0s)
+
+============================================================
+ Dynamo disagg_router running!
+ Proxy:           http://localhost:8000
+ Logs:            /root/kvpilot/vllm-dev/examples/disaggregated/lmcache/disagg_prefill_lmcache_v1/dynamo-log/safe-suffix-boundary-logs/
+ Stop:            dynamo_script.sh clean
+ Benchmark:       dynamo_script.sh benchmark
+============================================================
+
+[09:13:36] repo-code check: 4
+[09:13:36] gpu util: gpu-memory-utilization=0.9000 is equivalent to --gpu-memory-utilization=0.8989 without CUDA graph memory profiling. To maintain the same effective KV cache size as before
+[09:13:36] preload:       8 peers=3 mapped_segments=3 
+[09:13:36] prefill A=7668681950017959574 B=7668681950017959578
+[10:13:36] benchmark done (900 ok, 0 err)
+[10:13:36] errors: 0
+[10:13:39] all done

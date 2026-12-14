@@ -1,7 +1,8 @@
 """Tool labels of the EXP1 traces (SWE, TraceLab) and the tool-response length
 distributions KVPilot predicts from, out of each dataset's full trace
 (datasets/agent-traces/swe-smith-trajectories/swe_full.jsonl,
-datasets/agent-traces/tracelab/tracelab_all.jsonl; both gitignored).
+datasets/agent-traces/tracelab/tracelab_all.jsonl; unpack swe_full.jsonl.gz
+first as described in datasets/README.md).
 
     python3 prep.py
 

@@ -1,0 +1,29 @@
+loaded 2 records from /root/kvpilot/paper-figure/Figure3-request-safe/raw/swe_hbm1to2/part0/trace_retry.jsonl
+info: url=http://localhost:8000/v1/completions vocab_size=151936 token_offset=100, token id range=[100, 151936)
+info: constraining generated text with guided_regex='[ -~]*'
+[req] idx=0 ts=0ms in=12800 out=1 hashes=25
+[ok ] idx=0 out=1/1 ttft=691.1ms tpot=0.00ms e2e=691.3ms chunks=1 sent=1794257090.967286
+[req] idx=1 ts=0ms in=12900 out=1 hashes=26
+[ok ] idx=1 out=1/1 ttft=157.5ms tpot=0.00ms e2e=157.6ms chunks=1 sent=1794257095.663306
+----------------------------------------------------------------------------------------------------
+[93mParameters:[0m
+model=/cfs_cloud_code/kiry/model/Qwen/Qwen3-30B-A3B-Instruct-2507
+num_clients=1
+num_requests=2
+trace=/root/kvpilot/paper-figure/Figure3-request-safe/raw/swe_hbm1to2/part0/trace_retry.jsonl
+time_scale=1.0
+vocab_size=151936
+errors=0
+----------------------------------------------------------------------------------------------------
+[93mStatistics summary:[0m
+runtime_sec = 4.854
+requests_per_sec = 0.412
+----------------------------------------------------------------------------------------------------
+                   count      mean       min       50%       99%       max
+ttft_ms              2.0    424.30    157.47    424.30    685.79    691.13
+tpot_ms              2.0      0.00      0.00      0.00      0.00      0.00
+latency_ms           2.0    424.42    157.59    424.42    685.92    691.25
+input_num_tokens     2.0  12850.00  12800.00  12850.00  12899.00  12900.00
+output_num_tokens    2.0      1.00      1.00      1.00      1.00      1.00
+output_num_chunks    2.0      1.00      1.00      1.00      1.00      1.00
+----------------------------------------------------------------------------------------------------

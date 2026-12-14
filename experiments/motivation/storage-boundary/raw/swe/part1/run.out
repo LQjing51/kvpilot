@@ -1,0 +1,14 @@
+[08:52:56] skip agent-request-safe-swe-part0 (logs already in /root/kvpilot/paper-figure/Figure3-request-safe/raw/swe/part0)
+[08:52:58] setup agent-request-safe-swe-part1 (1P1D, GPU_MEM_UTIL=0.9, KVPILOT_SSD_READ_GIBPS=off)
+[08:55:53] repo-code check: 1
+[08:55:53] mooncake:       2 Starting periodic task with interval: 100ms 
+[08:55:53] disk free 10T
+[08:55:53] trace 11960 requests
+[10:09:23] main done (11960 ok, 0 err)
+failed checks none; retrying [2]=0 [4]=0 (0 lines, 0 requests)
+[10:09:32] errors: 0
+[10:09:32] mooncake: Mem Storage: 325.34 GB / 400.00 GB (81.3%)  Eviction: Success/Attempts=27/27
+[10:09:33] ssd used: 4.5T
+gzip: /root/kvpilot/vllm-dev/examples/disaggregated/lmcache/disagg_prefill_lmcache_v1/dynamo-log/agent-request-safe-swe-part1-logs/prefill-0.log: file size changed while zipping
+[10:09:54] part done (agent-request-safe-swe-part1)
+[10:09:54] all done (swe)

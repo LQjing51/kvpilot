@@ -1,0 +1,25 @@
+[19:55:03] setup agent-request-safe-swe_hbm1to2-part0 (1P1D, GPU_MEM_UTIL=0.9, KVPILOT_SSD_READ_GIBPS=off)
+[19:58:03] repo-code check: 1
+[19:58:03] mooncake:       2 Starting periodic task with interval: 100ms 
+[19:58:03] disk free 10T
+[19:58:03] trace 11580 requests
+[20:44:44] main done (11580 ok, 0 err)
+failed checks {('t4', '[4] source'): 1}; retrying [2]=0 [4]=1 (1 lines, 2 requests)
+[20:44:56] retry done (2 ok, 0 err)
+[20:44:56] errors: 0
+[20:44:56] mooncake: Mem Storage: 298.43 GB / 400.00 GB (74.6%)  Eviction: Success/Attempts=23/23
+[20:44:57] ssd used: 3.1T
+gzip: /root/kvpilot/vllm-dev/examples/disaggregated/lmcache/disagg_prefill_lmcache_v1/dynamo-log/agent-request-safe-swe_hbm1to2-part0-logs/prefill-0.log: file size changed while zipping
+[20:45:12] part done (agent-request-safe-swe_hbm1to2-part0)
+[20:45:38] setup agent-request-safe-swe_hbm1to2-part1 (1P1D, GPU_MEM_UTIL=0.9, KVPILOT_SSD_READ_GIBPS=off)
+[20:48:34] repo-code check: 1
+[20:48:34] mooncake:       2 Starting periodic task with interval: 100ms 
+[20:48:34] disk free 10T
+[20:48:34] trace 11752 requests
+[21:37:00] main done (11752 ok, 0 err)
+failed checks none; retrying [2]=0 [4]=0 (0 lines, 0 requests)
+[21:37:06] errors: 0
+[21:37:06] mooncake: Mem Storage: 286.74 GB / 400.00 GB (71.7%)  Eviction: Success/Attempts=23/23
+[21:37:07] ssd used: 3.1T
+[21:37:22] part done (agent-request-safe-swe_hbm1to2-part1)
+[21:37:22] all done (swe_hbm1to2)

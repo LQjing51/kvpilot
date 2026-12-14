@@ -1,0 +1,6 @@
+bench tier=dram gpus=[6, 7] io_threads=64 inflight_mb=256 (median of 3)
+bench tokens=  4096 ssd=  0.38GiB load=     6.5ms first_layer=  1.04ms bw= 58.05GiB/s c=  1.58ms/Ktok
+bench tokens=  8192 ssd=  0.75GiB load=    12.1ms first_layer=  1.50ms bw= 62.18GiB/s c=  1.47ms/Ktok
+bench tokens= 16384 ssd=  1.50GiB load=    23.7ms first_layer=  2.47ms bw= 63.36GiB/s c=  1.44ms/Ktok
+bench tokens= 32768 ssd=  3.00GiB load=    46.9ms first_layer=  5.67ms bw= 63.98GiB/s c=  1.43ms/Ktok
+bench tokens= 65536 ssd=  6.00GiB load=    92.2ms first_layer=  9.62ms bw= 65.09GiB/s c=  1.41ms/Ktok

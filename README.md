@@ -26,4 +26,4 @@ git rev-parse upstream/sglang:sglang  # 6808ffdc5b74696986b08aa4fc41b35ed5a44b81
 ```
 
 Mooncake 自身的两个 `extern/` 依赖仍是子模块，需要时运行 `git submodule update --init`。
-项目代码和回放 trace 在 Git 中；原始下载与本地 `raw/` 归档单独保管。仅克隆代码无法直接重算 GPU 实验结果。
+主实验的 `raw/`、回放 trace 和绘图脚本均已入库。克隆后可按[实验说明](experiments/README.md)离线重画。重新生成负载时，先按[数据集说明](datasets/README.md)解压 SWE 全量 trace；SWE 原始对话 `swe_smith_all.jsonl` 不入库。
