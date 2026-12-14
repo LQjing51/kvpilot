@@ -14,6 +14,3 @@ datasets/bailian-trace/
 paper-figure/*/raw/*
 !paper-figure/Figure3-request-safe/raw/run_one.sh
 !paper-figure/Figure3-request-safe/raw/run_all.sh
-
-# Separate git repo, not part of this one.
-sglang/
