@@ -2,7 +2,7 @@
 
 按研究问题分组。这里保存原有图件、实验说明及可找到的绘图源码，不含原始日志、
 回放输入、GPU 调度器或监控脚本。旧说明中的路径与参数记录当时的配置，不能直接从本目录重跑。
-需要可复现的主实验，见 [experiments](../experiments/README.md)。
+需要可复现的主实验，见 [experiments](../README.md)。
 
 - [ablation/threshold-5](ablation/threshold-5/README.md) ← `Eval-EXP-ablation`
 - [end-to-end/batch](end-to-end/batch/README.md) ← `Eval-EXP1-batch`

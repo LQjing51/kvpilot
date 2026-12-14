@@ -55,7 +55,7 @@ Qwen3.8-Flash-Next-FP8（173 GiB）在 `/root/models/Qwen/Qwen3.8-Flash-Next-FP8
 ### 另一份代码：/root/q38
 
 2026-11-23 起，Qwen3.8 的接入和 Eval-EXP1 都在 `/root/q38` 下跑（`vllm-dev`、`lmcache-dev`、`dynamo-dev`、`utils`、
-`experiments/motivation/storage-boundary`、`backup/end-to-end/initial`，从本机同步），`/root/kvpilot` 保持原样。脚本用
+`experiments/motivation/storage-boundary`、当时的端到端实验目录（现仅保留[历史记录](../experiments/backup/end-to-end/initial/README.md)），从本机同步），`/root/kvpilot` 保持原样。脚本用
 `ROOT=/root/q38` 切过去（`run_one.sh`、`run_ab.sh`、`run_check.sh`、`run_exp1.sh`）。它的 LMCache `c_ops`（带侧页和
 `batched_memcpy_async`）编在 `/root/q38/lmcache-dev/build/`，装在包目录 `/root/q38/lmcache-dev/lmcache/` 而不是
 `dist-packages`：`lmcache/__init__.py` 用 `extend_path`，`PYTHONPATH` 在前的那份先被找到，`/root/kvpilot` 仍用全局那份。

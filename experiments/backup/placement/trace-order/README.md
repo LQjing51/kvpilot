@@ -30,7 +30,7 @@ TraceLab 87.3% HBM，DRAM / SSD 都是 0）。这里把 trace 重排成跨 sessi
 ## 按 KV 预算并发：`swe_hbm1to2_budget220.jsonl`
 
 `--align budget --budget-gib 220`，输入是 HBM safe : DRAM safe ≈ 1:2 的子集 `swe_hbm1to2.jsonl`
-（368 个 session / 420 GiB，见 [utils/trace_select](../trace_select/README.md)），未实测。活跃 session
+（368 个 session / 420 GiB，见 [utils/trace_select](../../../../utils/trace_select/README.md)），未实测。活跃 session
 轮转，每个 session 按**自己各轮 prompt 的平均大小**（整块）占预算；按文件顺序进场，直到预算放不下
 下一个；一个 session 发完最后一轮就释放它的预算，后面的接着进场。重排不改变 HBM : DRAM safe 比例
 （仍是 1:2.03）。

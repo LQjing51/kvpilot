@@ -9,4 +9,4 @@
 
 GPU 重新采集前三组的示例：`RPM=180 bash run.sh q30`。第四组取 `../end-to-end/raw/swe/q30/180/exclb/` 的原始文件，放入 `raw/q30/180/minhbm/`。固定平均 suffix 表为本目录的 `signal_*_mean.json`；其余输入见 [common](../common/README.md)。
 
-5% 阈值对照只保留[说明和绘图](../../backup/ablation/threshold-5/README.md)。
+5% 阈值对照只保留[说明和绘图](../backup/ablation/threshold-5/README.md)。

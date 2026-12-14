@@ -1,6 +1,6 @@
 # SSD 逐层加载：正确性、带宽与端到端延迟
 
-实现见 [docs/kv-placement.md](../../../docs/kv-placement.md)「L4：SSD offload 与逐层 SSD 加载」。
+实现见 [docs/kv-placement.md](../../../../docs/kv-placement.md)「L4：SSD offload 与逐层 SSD 加载」。
 
 - `test_loader.py check`：C++ `SsdLayerwiseLoader` 的逐字节正确性。value 按 Mooncake bucket 记录写盘
   （`[key][value]`、顺序随机、偏移不对齐、最后一条贴着 EOF），同一层混合 SSD 与 pinned host

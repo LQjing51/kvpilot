@@ -32,9 +32,9 @@ experiments/
 
 - 原样从 `dynamo-log/<run>-logs/` 拷过来。**不放中间产物**（csv、sqlite 等），那些由
   `plot.py` 现算。
-- `raw/` 原件在本地保存，不放进 Git。每组在实验目录保存 `raw.sha256`，用 `shasum -a 256 -c raw.sha256` 核验。
+- `raw/` 原件在本地保存，不放进 Git。
 - 多组共用日志时只存一份，例如 prediction 直接读 end-to-end 的 LRU 记录。在 README 中明确依赖。
-- 历史方案的说明、图和绘图源码移至 `backup/`；不在该目录放日志。
+- 历史方案的说明、图和绘图源码移至 `experiments/backup/`；不在该目录放日志。
 
 **`plot.py`：一个脚本完成全部**
 

@@ -34,7 +34,7 @@ python3 exposed_load.py raw/swe/q30/300/exclbb/prefill-0.log.gz   # 单个运行
 
 - 2026-12-03 至 12-04，两台 8 × H20（约 2.2 TB 内存）：Taiji-GPU、Taiji-GPU-2。1P1D，dynamo + LMCache +
   Mooncake（DRAM + SSD）。模型、KV 容量、时间模型、判据表、trace、回放方式、每个点的 RPM 全部沿用
-  [Eval-EXP1-Final](../Eval-EXP1-Final/README.md)，只改 `--max-num-seqs`。
+  [Eval-EXP1-Final](../four-policies/README.md)，只改 `--max-num-seqs`。
 - 一个点的两个臂不一定在同一台机器上跑（两台同型号；同机 LRU 与旧机器差 4%，prefill 只差 0.7 ms，见
   `docs/kv-placement.md`「strata」）。
 - HEAD `1dc6136`；相对 HEAD 改动的文件见 `git status`，和本实验直接相关的是：

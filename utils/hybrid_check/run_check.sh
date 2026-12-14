@@ -37,7 +37,7 @@ grep -qE "logical block size \($BLOCK\)|NIXL local agent metadata prepared: .* b
     || { echo "prefill does not run block $BLOCK"; bash dynamo_script.sh cleanforce; exit 1; }
 for seed in ${SEEDS:-0}; do
     echo "== seed $seed"
-    python3 $ROOT/tests/hybrid_check/check_state_reuse.py --model "$MODEL" --url http://localhost:8000 \
+    python3 $ROOT/utils/hybrid_check/check_state_reuse.py --model "$MODEL" --url http://localhost:8000 \
         --block $BLOCK --seed $seed || echo "check exited non-zero"
 done
 bash dynamo_script.sh cleanforce >/dev/null 2>&1 || true

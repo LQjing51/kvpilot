@@ -33,10 +33,9 @@ placement 类（`KVPILOT_PLACEMENT` / `KVPILOT_ONLINE_PREDICT` / `KVPILOT_OFFLIN
 五个上游快照、版本和差异命令见 [根目录说明](../README.md)。
 [datasets](../datasets/README.md) 解释输入的来源和筛选；
 [experiments](../experiments/README.md) 索引主实验、原始日志和绘图命令；
-[backup](../backup/README.md) 仅存历史图件、绘图代码和当时的说明。
+[backup](../experiments/backup/README.md) 仅存历史图件、绘图代码和当时的说明。
 
-- [utils](../utils/README.md)：跨实验共用的回放、判据表、模拟与分析工具。
-- [tests](../tests/README.md)：SSD 加载与混合模型状态复用检查。框架内部的单测仍在各自的 tests 目录。
+- [utils](../utils/README.md)：回放、判据表、模拟与分析工具，以及 SSD 加载与混合模型状态复用检查。框架内部的单测仍在各自的 tests 目录。
 - [论文图规范](evalution/figure-guidelines.md)：原始数据归档与绘图样式。绘图在本机完成。
 
 ## 工作约定

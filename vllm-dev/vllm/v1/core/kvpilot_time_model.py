@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """KVPilot prefill time model: how long a turn's prefill takes with its
 prefix split across HBM / DRAM / SSD (experiments/motivation/storage-boundary/
-fit_times2.py fits it; tests/ssd_load_check/mixed_model.py checks it).
+fit_times2.py fits it; utils/ssd_load_check/mixed_model.py checks it).
 
 For prefix p, suffix s, and D / X prefix tokens loaded from DRAM / SSD (the
 rest of the prefix hits HBM):

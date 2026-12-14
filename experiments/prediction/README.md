@@ -6,4 +6,4 @@
 - 图 16 `time-model-accuracy-lru-rpm60-sorted.pdf`：在 SWE / Qwen3-30B / LRU / 60 RPM 上拟合并评估。实际 compute 为 `e2e − gpu_stall`，load 取对应日志。计算 1,500 条，含加载 522 条。按实测时间排序，误差为 WAPE。
 - 图 17 `target-vs-actual-compute-sorted.pdf`：1,134 个预热后、标签有效且复用完整的下一轮请求；使用 0.5、0.8、0.95 三个分位条件，比较预测预算与实测计算时间，统计超过实测 1% 的比例。
 
-`raw/` 包含两个基础 trace、两份系数、两份标签与两份直方图。重新生成时先从 `../common/` 复制 `exp1new_{swe,tracelab}.jsonl` 和 `coeffs_q30_t1.json` 到 `raw/`，再运行 `python3 prep.py` 和 `python3 fit_time_model.py`。前者需要[全量转换数据](../../datasets/README.md)，后者使用上述 60 RPM 日志。旧阈值曲线与工具分布变体见 [backup](../../backup/prediction/threshold-and-tools/README.md)。
+`raw/` 包含两个基础 trace、两份系数、两份标签与两份直方图。重新生成时先从 `../common/` 复制 `exp1new_{swe,tracelab}.jsonl` 和 `coeffs_q30_t1.json` 到 `raw/`，再运行 `python3 prep.py` 和 `python3 fit_time_model.py`。前者需要[全量转换数据](../../datasets/README.md)，后者使用上述 60 RPM 日志。旧阈值曲线与工具分布变体见 [backup](../backup/prediction/threshold-and-tools/README.md)。

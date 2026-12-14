@@ -186,7 +186,7 @@ KVPilot prefill req=<id> line=<req_line> prompt=N new=N hit=N dram=N
 逐层 fetch 路径下 fetch 在 LMCache 事件循环线程上和 forward 线程抢 GIL，约一半代价落在窗口外，
 gpu_stall 不成立。
 
-**测法**（`tests/ssd_load_check`，`make_trace.py 64,256,1024,4096`）：prefix 4K–64K × suffix
+**测法**（`utils/ssd_load_check`，`make_trace.py 64,256,1024,4096`）：prefix 4K–64K × suffix
 64/256/1K/4K × 3 次，1P2D、TP=2、`-p 1`、start 全 enqueue。同一 prefix 的 warm 只发 prefix；`[1]` HBM /
 `[2]` DRAM / `[4]` SSD 三个测试各用一份**不同的、长度相同的 suffix hash**，`cache_use_max_tokens =
 prefix`，三个测试都算并写自己的 suffix（日志里各有一行 `Stored`）。delay = `[2]` / `[4]` 的 e2e −

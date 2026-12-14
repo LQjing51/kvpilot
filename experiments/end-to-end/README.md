@@ -12,4 +12,4 @@
 
 1P1D，prefill batch=1，q30 和 q36f8 为 TP2，q38 为 TP4。`exclb` 为 `exclusive-penalty-blockwise-unblocking`，原运行使用离线下一轮 suffix 表。各模型参数和六组 RPM 见 [common](../common/README.md)。
 
-GPU 重新采集示例：在 `experiments/common/` 执行 `bash run_rpm.sh swe q30 60,180,300`。各组串行运行，`strata` 使用 `STRATA_MAX_SEQS=1`，归档名 `strata-bs1`。旧四策略与 batch 对照见 [backup](../../backup/end-to-end/)。
+GPU 重新采集示例：在 `experiments/common/` 执行 `bash run_rpm.sh swe q30 60,180,300`。各组串行运行，`strata` 使用 `STRATA_MAX_SEQS=1`，归档名 `strata-bs1`。旧四策略与 batch 对照见 [backup](../backup/end-to-end/)。

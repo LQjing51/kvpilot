@@ -133,7 +133,7 @@ belady 第一次 TP0/2/3 慢、TTFT 比 LRU 只快 1.5 ms，重跑四个 rank �
 服务里 4 次有慢 rank；绑了以后 6 次、24 个 rank 一个都没有，各组 TTFT 也普遍快 4–11 ms（DRAM 加载也少了跨 socket）。
 TP 2（GPU 0–3）上没出现过。
 查法：`KVPilot load req=... ssd=N first=...ms` 按 rank（日志前缀 `Worker_TPx`）算 first / (N / KV 层数)，
-`backup/end-to-end/initial/summarize.py` 的「SSD first layer p90」一列也会跟着变大。
+[早期端到端实验](../experiments/backup/end-to-end/initial/README.md)的「SSD first layer p90」一列也会跟着变大。
 
 **`pkill -f <pattern>` 会杀掉执行它的 ssh 自己**：`ssh host 'pkill -f run_check.sh; ...'` 的命令行里就有这个模式，
 后面的命令不会执行。按 PID 杀。

@@ -13,8 +13,6 @@ lmcache-dev/
 Mooncake/
 sglang/
 experiments/
-backup/
-tests/
 utils/
 *.pdf
 

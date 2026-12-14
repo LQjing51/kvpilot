@@ -7,7 +7,7 @@
 - 2026-11-03，Taiji-GPU（H20 × 8），HEAD `56977ec` + 未提交改动（SSD 逐层加载、跨 worker SSD 定位、同机 segment 全映射）
 - Qwen3-30B-A3B-Instruct-2507，TP=2，2P2D，block 512，prefill `--max-num-seqs 1` + cudagraph `[64,128,256,512,1024]`，`--gpu-memory-utilization 0.9`，`KVPILOT_PRELOOKUP_VIEWS=true`、`LMCACHE_FIRST_LAYER_LOOKUP=false`，Mooncake SSD offload 开，DRAM 每 TP worker 200 GiB
 - 计算：`raw/trace.jsonl` 是 `Figure2b-safe-suffix-boundary` 第一版网格（prefix 4K–64K × suffix 64–4096，每格 3 次，`-p 1`），这里只取 suffix 64 / 1024 的 `[1]` 测试。日志 `raw/prefill-*.log.gz`、`raw/run.out` 原样拷自该次运行
-- 加载：`raw/bench_{dram,ssd}.out`，`tests/ssd_load_check/test_loader.py bench-dram / bench`，GPU 6、7 各一个进程（对应两个 TP rank）同时加载，没有计算；SSD 64 个 I/O 线程、256 MB 在途槽位，数据按 Mooncake bucket 格式写盘后 O_DIRECT 读；DRAM 数据在 `cudaHostRegister` 过的内存里
+- 加载：`raw/bench_{dram,ssd}.out`，`utils/ssd_load_check/test_loader.py bench-dram / bench`，GPU 6、7 各一个进程（对应两个 TP rank）同时加载，没有计算；SSD 64 个 I/O 线程、256 MB 在途槽位，数据按 Mooncake bucket 格式写盘后 O_DIRECT 读；DRAM 数据在 `cudaHostRegister` 过的内存里
 
 ## 复现
 
@@ -16,8 +16,8 @@
 ```bash
 # GPU 上：计算网格使用已保存的 raw/trace.jsonl
 SO=$(python3 -c 'import lmcache.c_ops as c; print(c.__file__)')
-python3 /root/kvpilot/tests/ssd_load_check/test_loader.py bench $SO 6,7 | grep '^bench' > bench_ssd.out
-python3 /root/kvpilot/tests/ssd_load_check/test_loader.py bench-dram $SO 6,7 | grep '^bench' > bench_dram.out
+python3 /root/kvpilot/utils/ssd_load_check/test_loader.py bench $SO 6,7 | grep '^bench' > bench_ssd.out
+python3 /root/kvpilot/utils/ssd_load_check/test_loader.py bench-dram $SO 6,7 | grep '^bench' > bench_dram.out
 python3 plot.py
 ```
 

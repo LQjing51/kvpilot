@@ -39,9 +39,8 @@ kvpilot/
 ├── sglang/           SGLang v0.5.23，上游参考实现
 ├── datasets/         SWE、TraceLab、校准与回放输入，见 datasets/README.md
 ├── experiments/      主实验、原始日志与绘图，见 experiments/README.md
-├── backup/           历史实验图与说明，不含原始数据
-├── tests/            SSD 和混合模型验证
-├── utils/            跨实验共用工具
+│   └── backup/       历史实验图与说明，不含原始数据
+├── utils/            共用工具、SSD 加载和混合模型验证
 └── docs/             项目文档
 ```
 

@@ -4,12 +4,10 @@
 
 ## 从哪里开始
 
-- [experiments/](experiments/README.md)：按研究问题组织的实验、原始日志校验清单、绘图代码和 PDF。先看 [端到端实验](experiments/end-to-end/README.md)。
+- [experiments/](experiments/README.md)：主实验、[回放输入](experiments/common/rpm/)、绘图代码和 PDF。旧实验的图和说明在 [experiments/backup/](experiments/backup/README.md)。
 - [datasets/](datasets/README.md)：SWE、TraceLab 的来源、预处理、实际回放输入及校准 trace。
-- [utils/](utils/README.md)：多个实验共用的运行器、判据表生成及分析工具。
-- [tests/](tests/README.md)：独立的跨框架正确性验证。框架单测仍在原项目中。
+- [utils/](utils/README.md)：共用运行器、判据表生成、分析工具和跨框架正确性验证。框架单测仍在原项目中。
 - [docs/](docs/README.md)：[部署与回放](docs/benchmark.md)、[放置策略](docs/kv-placement.md)、[指标定义](docs/observability.md)。
-- [backup/](backup/README.md)：历史实验的图件、绘图源码和说明，不含原始日志。
 
 ## 上游基线
 

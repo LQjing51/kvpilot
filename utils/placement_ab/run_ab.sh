@@ -16,7 +16,7 @@
 #               rank (default all the DRAM below the eviction watermark: the
 #               paper's C_mem, the watermark its threshold, the rest its buffer).
 #   cab         ca with the prefill side batching up to BATCH_MAX_SEQS (default
-#               32) requests (backup/end-to-end/batch).
+#               32) requests (experiments/backup/end-to-end/batch).
 #   strata      Strata (vllm kvpilot_strata): LRU placement, ca's prefetch with
 #               the prefetched chunks renewed in LRU order instead of kept,
 #               the prefill side batching up to STRATA_MAX_SEQS (default 32)
@@ -50,7 +50,7 @@
 #               the next turn safe) and is evicted by the expected TTFT its
 #               move down adds.
 #   exclbb      exclb with the prefill side batching up to BATCH_MAX_SEQS (default
-#               32) requests (backup/end-to-end/batch).
+#               32) requests (experiments/backup/end-to-end/batch).
 #   exclbm      the ablation's (experiments/ablation): exclb with the
 #               most HBM on the same target, no DRAM
 #               (KVPILOT_BLOCKWISE_LAYOUT=maxhbm).

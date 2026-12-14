@@ -51,7 +51,7 @@ inclusive 一次删一成，exclusive 一次下沉 / 删掉一成（2026-11-25 �
 早于同 session 下一轮的命中判定；exclusive 往下写走一个串行 writer（每个 job 的耗时按模型的 `job`，由真机 job 日志拟合），
 写完块才离开 HBM、往 SSD 写的块写完才在 SSD 上：写完前到达的请求等写完（LMCache 的 `KVPilot hybrid / exclusive wait`；
 非混合模型 2026-11-25 之前不等、从那里起重算）；放不下时等写完或等判据。exclusive 的 prefill 比时间模型快的部分（不 write-through）按 `excl_save`
-扣掉。这几处是 2026-11-25 对照 Eval-EXP1 第二轮真机查出来的，见 `backup/end-to-end/initial/README.md`「第二轮 SWE 结果」。
+扣掉。这几处是 2026-11-25 对照 Eval-EXP1 第二轮真机查出来的，见 `experiments/backup/end-to-end/initial/README.md`「第二轮 SWE 结果」。
 
 **TTFT**（`done − sent`）= 准入前开销 + P 上排队 + 分配阻塞 + prefill e2e：
 - 发送：上一条的首 token 到客户端后 0.6 ms（`-p 1 --release-at-first-token`），或同 session 上一轮 decode 完；

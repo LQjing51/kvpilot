@@ -28,7 +28,7 @@
     `KVPILOT_DRAM_EXCLUSIVE=0`、`KVPILOT_MOONCAKE_PRIORITY_EVICTION=1`、`KVPILOT_MOONCAKE_PENDING_MS=10.0`、
     HBM/DRAM 同四级类（`REQ_CLASS_MS` 0 / 0.1 / 1 / 10）、读路径 refcnt pin（`BatchUnpinMemoryReplicas`）
   - 以上是 r5 跑的时候的代码和开关。重构后 Req-prio 对应 `run_ab.sh incl`（`KVPILOT_PLACEMENT=inclusive-safe-reqwise`，
-    同样四级、同样查表），LRU 臂的 Mooncake 也改成按 chunk 组淘汰（见 [docs/kv-placement.md](../../docs/kv-placement.md)）。
+    同样四级、同样查表），LRU 臂的 Mooncake 也改成按 chunk 组淘汰（见 [docs/kv-placement.md](../../../../docs/kv-placement.md)）。
     下面「复现」和 `raw/*.sh` 是 r5 当时的命令和驱动脚本，原样保留（目录当时叫 `Eval-req-priority`）；用现在的代码重跑
     直接 `bash utils/placement_ab/run_series.sh incl:swereq:<tag> lru:swereq:<tag>`（判据表
     `utils/placement_ab/signal_swe_reqprio.json`；TraceLab 的判据表需要重测 request-safe），结果不保证和 r5 逐位一致

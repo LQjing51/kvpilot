@@ -14,4 +14,4 @@ python3 fit_times2.py --raw raw/qwen3.6-fp8 --datasets swe_blockprio_k160 --bloc
 python3 fit_times2.py --raw raw/qwen3.8-ep --datasets swe_blockprio_k160 --block 1024 --align --out fit_times2_qwen3.8-ep_k160.json
 ```
 
-`make_trace.py` 和 `run_one.sh` 用于构造和采集网格。其他硬件配置与旧模型对照见[标定历史](../../../backup/motivation/request-safe/README.md)。
+`make_trace.py` 和 `run_one.sh` 用于构造和采集网格。其他硬件配置与旧模型对照见[标定历史](../../backup/motivation/request-safe/README.md)。

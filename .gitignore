@@ -10,8 +10,9 @@ datasets/agent-traces/tracelab/tracelab_all.jsonl
 datasets/agent-traces/tracelab/syfi_coding_trace.jsonl.gz
 datasets/bailian-trace/
 
-# Local benchmark archives. Commit raw.sha256 and portable derived inputs.
+# Local benchmark archives. Keep portable replay inputs in Git.
 /experiments/**/raw/
 /experiments/**/raw-*/
-/tests/**/logs/
+/utils/ssd_load_check/logs/
+/utils/hybrid_check/logs/
 /utils/placement_ab/mooncake-prefiller-*g.yaml

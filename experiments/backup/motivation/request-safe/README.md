@@ -131,8 +131,8 @@ python3 fit_times2.py --points points.json --out fit_times2_swe.json      # 不�
 和下面的旧模型相比：计算按 cudagraph 补齐和 chunk 切分算、多一个正比于上下文的 attention 项；加载和首层直接用
 loader 日志里的 `load=` / `first=` 拟合（DRAM 只用 suffix ≤ 256 的点，计算重时拷贝会被拉长）；加载和计算的组合
 从 max 换成平滑过渡，四个参数在 [2] / [4] 的 e2e 上拟合。公式和验证结果见
-[docs/kv-placement.md](../../docs/kv-placement.md)「exclusive-penalty-blockwise-unblocking」。suffix 超过一个
-chunk 的点不用：这批日志里它们的 e2e 少了最后一个 chunk（见 [docs/observability.md](../../docs/observability.md)）。
+[docs/kv-placement.md](../../../../docs/kv-placement.md)「exclusive-penalty-blockwise-unblocking」。suffix 超过一个
+chunk 的点不用：这批日志里它们的 e2e 少了最后一个 chunk（见 [docs/observability.md](../../../../docs/observability.md)）。
 
 以下是旧模型（`fit_times.py`，`plot_boundary.py` 和几个离线估计脚本还在用）：
 
@@ -187,12 +187,12 @@ python3 datasets/block-priority-trace/sim_placement.py \
 TP4 的放置上限是够的：同一批 1105 组里 prefix 全从 SSD 比全在 HBM 平均慢 72%（TP2 只有 8.4%），全从 DRAM 慢 0.6%。
 缺的是容量压力，所以五组 A/B 改用默认容量下各模型共用的 `sweblock512`（pool 10、K 512、4000 条），判据表用这份 TP4
 时间模型算（`make_model_table.py`，k160 上与实测 tier 一致 84%），见
-[block-priority-trace README](../../datasets/block-priority-trace/README.md) 末节。
+[block-priority-trace README](../../../../datasets/block-priority-trace/README.md) 末节。
 
 ## Qwen3.8-Flash-Next（TP 4，2026-11-24）
 
 日志 `raw/qwen3.8/swe_blockprio_k160/`。1P1D，TP 4，块 1024，12 个 QSA 层（value 带 indexer 压缩 key 的侧页，见
-[docs/kv-placement.md](../../docs/kv-placement.md)「Qwen3.8」），状态只在 HBM。配置同 Qwen3.6 TP4（`GPU_MEM_UTIL=0.9`、
+[docs/kv-placement.md](../../../../docs/kv-placement.md)「Qwen3.8」），状态只在 HBM。配置同 Qwen3.6 TP4（`GPU_MEM_UTIL=0.9`、
 prefill cudagraph `[64,128,256,512,1024]`、SSD offload、读带宽不限），不开专家并行。GPU 上从 `/root/q38` 跑：
 
 ```bash
