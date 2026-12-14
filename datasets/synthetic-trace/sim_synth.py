@@ -1,4 +1,4 @@
-"""Simulate a synthetic trace (make_synth.py) on the three models.
+"""Simulate a mixed trace (make_real_mix.py) on the three models.
 
     python3 sim_synth.py <trace.jsonl> [models] [--arms lru,belady,exclb]
 

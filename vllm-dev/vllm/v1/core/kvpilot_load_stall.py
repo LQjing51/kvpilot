@@ -136,7 +136,7 @@ class StallLogger:
     """
 
     # Prefix and field order are the parsers' contract: scripts under utils/
-    # and paper-figure/ grep for this line, so renaming a field here means
+    # and experiments/ grep for this line, so renaming a field here means
     # editing their regexes too.
     PREFIX = "KVPilot prefill"
 

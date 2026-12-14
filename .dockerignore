@@ -11,7 +11,11 @@ datasets/
 vllm-dev/
 lmcache-dev/
 Mooncake/
-plot_context_time.py
+sglang/
+experiments/
+backup/
+tests/
+utils/
 *.pdf
 
 **/.git

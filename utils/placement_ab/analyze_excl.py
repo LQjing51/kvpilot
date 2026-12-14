@@ -5,7 +5,7 @@
 The first arm is the baseline. Each log dir holds benchmark.log and
 prefill-0.log(.gz) (a run_ab.sh dynamo-log/<name>-logs directory or a copy).
 Only trace lines completed in every arm count, matched by line. Same measures
-as paper-figure/Eval-three-req-priority/plot.py: prefill e2e (scheduled to
+as experiments/motivation/prefill-breakdown/plot.py: prefill e2e (scheduled to
 done) split into exposed load (gpu_stall) and the rest, TTFT (prefill done -
 sent), where prefix tokens came from, and how many came from a tier slower /
 faster than the request's own measured one.

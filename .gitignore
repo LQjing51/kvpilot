@@ -10,7 +10,8 @@ datasets/agent-traces/tracelab/tracelab_all.jsonl
 datasets/agent-traces/tracelab/syfi_coding_trace.jsonl.gz
 datasets/bailian-trace/
 
-# Paper figure raw logs (tens of GB, single files past GitHub's 100MB limit).
-paper-figure/*/raw/*
-!paper-figure/Figure3-request-safe/raw/run_one.sh
-!paper-figure/Figure3-request-safe/raw/run_all.sh
+# Local benchmark archives. Commit raw.sha256 and portable derived inputs.
+/experiments/**/raw/
+/experiments/**/raw-*/
+/tests/**/logs/
+/utils/placement_ab/mooncake-prefiller-*g.yaml

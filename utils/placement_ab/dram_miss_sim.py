@@ -62,7 +62,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-FIG3 = ROOT / "paper-figure/Figure3-request-safe"
+FIG3 = ROOT / "experiments/motivation/storage-boundary"
 sys.path[:0] = [str(FIG3), str(ROOT / "utils/trace_order")]
 import tier_sim  # noqa: E402
 from fit_times import THRESH, times  # noqa: E402

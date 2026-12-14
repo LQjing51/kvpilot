@@ -1,6 +1,6 @@
 # KVPilot
 
-研究项目：**Toward Zero Overhead KV Cache Loading in Agentic LLM Serving**（iSING Lab, HKUST）。
+研究项目：**Bandwidth-Demand-Aware KV Cache Placement for Agentic LLM Serving（BraidKV）**（iSING Lab, HKUST）。
 
 目标是让 KV cache 从 DRAM 加载的耗时被 prefill 计算完全掩盖。核心论点是现有系统按
 「复用概率」（LRU / reuse prediction）放置 KV blocks，没有区分请求是 **load-bound**
@@ -22,7 +22,7 @@
 | [docs/kv-placement.md](docs/kv-placement.md) | KV placement / eviction 的开关、代码位置与调用链 |
 | [docs/observability.md](docs/observability.md) | HBM 分布图、load 阻塞计量（exposed load 唯一测法：`gpu_stall`） |
 | [docs/pitfalls.md](docs/pitfalls.md) | 易错点合集 |
-| [docs/evalution/figure-guidelines.md](docs/evalution/figure-guidelines.md) | 论文图：`paper-figure/<name>/` 复现规范 + OSDI 画图风格 |
+| [docs/evalution/figure-guidelines.md](docs/evalution/figure-guidelines.md) | 论文图：`experiments/<name>/` 复现规范 + OSDI 画图风格 |
 | [docs/references.md](docs/references.md) | 飞书文档索引 |
 
 **环境变量不单独成篇**，每个开关写在它所控制的功能那一篇里——开关的含义离开功能上下文
@@ -36,14 +36,12 @@ kvpilot/
 ├── lmcache-dev/      LMCache fork，分支 0.4.6  ← zero-copy 加载路径
 ├── Mooncake/         Mooncake fork，0.3.10.post2 ← 分布式 KV 存储后端
 ├── dynamo-dev/       Dynamo fork，分支 1.3.1   ← PD 分离编排、KV router
-├── datasets/
-│   ├── mooncake-trace/           conversation_trace_turn4_half.jsonl
-│   ├── agent-traces/             每个子目录：原始 trace + 预处理脚本 + Mooncake 格式 trace
-│   │   ├── tracelab/
-│   │   └── swe-smith-trajectories/
-│   ├── req-priority-trace/       请求粒度优先级 A/B 用的 30 分钟 trace 与生成脚本
-│   └── block-priority-trace/     按块放置 / exclusive 的 A/B trace（blockwise 下 HBM、DRAM 也满）与生成脚本
-├── utils/            作图脚本与产出的图
+├── sglang/           SGLang v0.5.23，上游参考实现
+├── datasets/         SWE、TraceLab、校准与回放输入，见 datasets/README.md
+├── experiments/      主实验、原始日志与绘图，见 experiments/README.md
+├── backup/           历史实验图与说明，不含原始数据
+├── tests/            SSD 和混合模型验证
+├── utils/            跨实验共用工具
 └── docs/             项目文档
 ```
 
@@ -69,7 +67,7 @@ grep -c 'KVPilot placement=' dynamo-log/<name>-logs/prefill-0.log
 
 - 除非我要求，否则**不要在 GPU 机器上起服务、跑测试**。
 - **一台 GPU 机器同一时间只跑一个实验**：服务之间共用 DRAM / SSD，会互相干扰（见 docs/benchmark.md）。
-- **成组的 Evaluation 实验每跑完一组就把日志拉回本地**（`paper-figure/<实验>/raw/`）：GPU 机器随时会被释放。简单测试不用拉（见 docs/benchmark.md）。
+- **成组的 Evaluation 实验每跑完一组就把日志拉回本地**（`experiments/<实验>/raw/`）：GPU 机器随时会被释放。简单测试不用拉（见 docs/benchmark.md）。
 - 除非我要求，**不要将修改后的代码同步到 GPU 机器**。
 - 除非我要求，**不要 git commit**。改完代码、跑完实验都保持 unstaged，我说提交再提交。
 - 代码修改原则：这是实验代码，不需要保证极端情况/努棒性。只处理测试里真会出现的情况。查不到、对不上就直接报错退出，不做 fallback。保护逻辑要么有过真实事故，要么是策略语义本身要求的。

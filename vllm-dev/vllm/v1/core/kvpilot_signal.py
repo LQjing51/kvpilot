@@ -14,7 +14,7 @@ One signal per finished turn (format in kvpilot_placement), from:
     (KVPILOT_TOOL_RESP_DISTRIBUTION_PATH, one dataset's labels) gives the next
     turn's suffix distribution, the time model (kvpilot_time_model,
     coefficients KVPILOT_TIME_COEFFS_PATH from
-    paper-figure/Figure3-request-safe/fit_times2.py) its expected prefill
+    experiments/motivation/storage-boundary/fit_times2.py) its expected prefill
     time per tier, and the tier follows the table's rule (`thresh`).
 
 Request ids carry the trace line in their first, 8-digit group (the replay);

@@ -7,7 +7,7 @@
 | 文件 | 内容 |
 |---|---|
 | `gen_trace.py` | 按最优配置写出回放 trace |
-| `explore_gain.py` | 扫 lease / 预算 / seed，只报模型 e2e 收益，不写 trace |
+
 | `swe_reqprio.jsonl` | 从 `agent-traces/swe-smith-trajectories/swe_full.jsonl` 生成 |
 | `tracelab_reqprio.jsonl` | 从 `agent-traces/tracelab/tracelab_all.jsonl` 生成 |
 
@@ -51,7 +51,7 @@ SWE −25.2%、TraceLab −19.3%。
 ### 步骤
 
 1. **估计每个请求的 t1 / t2 / t4 和分档**（prefix 全在 HBM / DRAM / SSD 时的 prefill e2e）。数据来自
-   `paper-figure/Figure3-request-safe` 的两次 SWE request-safe 实测（`raw/swe`、`raw/swe_hbm1to2`，共 10733 个请求）。
+   `experiments/motivation/storage-boundary` 的两次 SWE request-safe 实测（`raw/swe`、`raw/swe_hbm1to2`，共 10733 个请求）。
    在 (log prefix, log suffix) 上按 1/8 倍频程分格，取最近的至少 15 个实测点，用它们 t1 / 拟合 t_hbm、t2 / t1、
    t4 / t1 的中位数。prefix > 64K 或 suffix > 6.5K（超出实测覆盖）时直接用拟合时间模型 `fit_times_swe.json`。
    分档阈值同 request-safe：(t4 − t1) / t1 < 5% 为 SSD safe，否则 (t2 − t1) / t1 < 5% 为 DRAM safe，否则 HBM safe。
@@ -102,22 +102,16 @@ cd datasets/req-priority-trace
 python3 gen_trace.py swe        # 写出 swe_reqprio.jsonl；默认 lease 5s
 python3 gen_trace.py tracelab
 
-# 只探究理论收益（不写 trace）；默认扫 lease 0 / 1s / 5s
-python3 explore_gain.py swe
-python3 explore_gain.py swe --lease-ms 1000
-python3 explore_gain.py tracelab --lease-ms 0,1000,5000
 ```
 
-需要本机有 `paper-figure/Figure3-request-safe/raw/{swe,swe_hbm1to2}` 的实测日志。`--minutes`、`--top`、`--max-turns`、
+需要本机有 `experiments/motivation/storage-boundary/raw/{swe,swe_hbm1to2}` 的实测日志。`--minutes`、`--top`、`--max-turns`、
 `--budgets`、`--seeds`、`--tpot`、`--lease-ms` 可改，见各脚本 `-h`。
 
 ## 上 GPU
 
-两条 trace 都已登记：request-safe 测量 `paper-figure/Figure3-request-safe/make_trace.py swe_reqprio / tracelab_reqprio`
+两条 trace 都已登记：request-safe 测量 `experiments/motivation/storage-boundary/make_trace.py swe_reqprio / tracelab_reqprio`
 （各两段），A/B `run_ab.sh` 的数据集 `swereq` / `tlreq`。判据表现在只有 SWE 的 `utils/placement_ab/signal_swe_reqprio.json`；
-TraceLab 当时的分档表（`paper-figure/Eval-three-req-priority/raw/req_tracelab_reqprio.json`）没有 t1 / t2 / t4，现在的代码用不了，
-见 [docs/kv-placement.md](../../docs/kv-placement.md)「A/B」。
-整套流程（request-safe → 分档表 → 两臂 A/B）和真机结果在 [`paper-figure/Eval-three-req-priority/`](../../paper-figure/Eval-three-req-priority/)。
+TraceLab 当时的分档表缺少 t1/t2/t4，已不使用。图 5 仅需 LRU，见[实测记录](../../experiments/motivation/prefill-breakdown/README.md)。
 
 ## 可信度
 

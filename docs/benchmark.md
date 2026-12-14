@@ -32,13 +32,13 @@ placement / 观测相关的分别记在 [kv-placement.md](kv-placement.md) 和
 
 ## 成组的 Evaluation 实验，日志要拉回本地
 
-一组一组跑的 Evaluation 实验（`paper-figure/Eval-*`、`run_ab.sh` / `run_series.sh` 的多臂 A/B、request-safe 测量等
-要拿来下结论的），**每跑完一组就把日志拉回本地**，放进该实验的 `paper-figure/<实验>/raw/`，不等整批跑完。
+一组一组跑的 Evaluation 实验（`experiments/*`、`run_ab.sh` / `run_series.sh` 的多臂 A/B、request-safe 测量等
+要拿来下结论的），**每跑完一组就把日志拉回本地**，放进该实验的 `experiments/<实验>/raw/`，不等整批跑完。
 GPU 机器随时可能被释放，`/root` 下的东西全没：2026-11-24 Eval-EXP1 的 TraceLab 九组在 GPU 上跑完，还没拉回来
 机器就释放了，结果全丢。
 
 - 拉什么：prefill / decode 日志（gzip）、`benchmark.log`、`run.out`、master 日志里的 KVPilot 行，即
-  `paper-figure/Eval-EXP1/run_exp1.sh` 归档的那几样；大文件的处理同
+  `experiments/common/run_exp1new.sh` 归档的那几样；大文件的处理同
   [figure-guidelines.md](evalution/figure-guidelines.md)「`raw/`」。
 - 怎么拉（`scp` 不通）：`ssh Taiji-GPU 'cd <实验目录> && tar czf - raw/<...>' | tar xzf -`。
 - 简单测试（冒烟、正确性检查、试参数、复现 bug）不用拉，在 GPU 上看完日志即可。
@@ -356,7 +356,7 @@ prelookup（lookup 时一次查好所有层副本，C++ `LayerwiseLoader` 把全
 | `PREFILL_EXTRA_ARGS` | 空 | 只传给 prefill worker 的额外 vLLM 参数（按空格切分），例如 `--num-gpu-blocks-override 768` 把 HBM prefix cache 压小，用来在 `-p` 不变时制造 DRAM / SSD 命中 |
 | `PREFILL_COMPILATION_CONFIG` | 空 | 传给 prefill worker 的 `--compilation-config`。不设时 `--max-num-seqs 1` 使最大捕获尺寸为 2，prefill 全走 eager；设成 `{"cudagraph_capture_sizes":[64,128,256,512,1024]}` 后 suffix ≤ 1024 走 PIECEWISE cudagraph，token 数向上补齐到最近一档，补齐的部分真实计算。**它会改变 compute 基线**，前后两组数据不能直接比 |
 
-实测（`paper-figure/prefix-suffix-compute-vs-load/opt/README.md`）：直接从 pinned host
+实测（`experiments/prefix-suffix-compute-vs-load/opt/README.md`）：直接从 pinned host
 读的 gather kernel 会占着 SM 等 PCIe，64K 时让计算慢 2–13 倍；copy engine 带宽相同
 （约 55 GB/s），几乎不影响计算。
 

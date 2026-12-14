@@ -5,7 +5,7 @@
     python3 select_safe_mix.py TRACE --sessions-out FILE --mix 1:2:2   # H:D:S
 
 No GPU involved: a request's class is a probability looked up by (prefix,
-suffix) in the SWE request-safe measurement (paper-figure/Figure3-request-safe,
+suffix) in the SWE request-safe measurement (experiments/motivation/storage-boundary,
 4,900 requests on 1P1D H20), binned by prefix and suffix. prefix / suffix mean
 what they mean there: prefix = leading full 512-token blocks already in an
 earlier line, capped so at least one block is computed; suffix = the rest;
@@ -34,7 +34,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-FIG3 = ROOT / "paper-figure/Figure3-request-safe"
+FIG3 = ROOT / "experiments/motivation/storage-boundary"
 sys.path.insert(0, str(FIG3))
 from tier_logs import dataset  # noqa: E402
 

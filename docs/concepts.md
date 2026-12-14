@@ -50,7 +50,7 @@ T_load = c · prefix
 池里**只存一个副本**——既然加载无论调度到哪个节点都能被掩盖，就不需要为它做冗余。
 
 推导与各模型常数见飞书文档「KV Cache 加载与 Prefill 计算时间常数推导」
-（`QC2Vdtmcqo2Cpzxt1Khc2j9inab`），代码实现是 `utils/plot_context_time.py`。
+（`QC2Vdtmcqo2Cpzxt1Khc2j9inab`），代码实现是 `backup/motivation/early-figures/plot_context_time.py`。
 
 三个常数的含义：
 

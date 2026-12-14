@@ -1,5 +1,7 @@
 # Agent trace 数据处理
 
+当前保留范围和主实验输入见 [datasets/README.md](../datasets/README.md)。下文包括早期数据版本、筛选与回放的历史记录。
+
 `datasets/agent-traces/` 下两条 agent trace，各占一个目录，**每个目录只放这几样东西**：
 原始数据、一个预处理脚本、脚本产出的 Mooncake 格式 trace，以及它的跨 session 重排版
 （`utils/trace_order/make_order.py` 产出，见下面「发送顺序」）。两条都另有全量版，SWE 还有按
@@ -75,8 +77,8 @@ TraceLab 的 `command_skeleton`（只有程序名和分隔符）上：按 `&&` /
 sleep），剩下的用 `+` 连，如 `cd && git && git` → `Bash:git+git`；全是这类命令时保留除 cd 外的，只剩 cd 才记
 `Bash:cd`。2026-11-26 之前只取第一个词，99.99% 的 cd 命令后面还串着别的程序，都被记成 `Bash:cd`；
 当天按新规则重新生成了 `tracelab_mooncake.jsonl`、`tracelab_all.jsonl`、`tracelab_mooncake_interleaved.jsonl`
-和 `paper-figure/algorithm/resp_length_dist_tracelab.json`（只有 `tool_calls` 变），之前由它们派生的
-`datasets/req-priority-trace/tracelab_reqprio.jsonl`、`paper-figure/Eval-EXP1/exp1_{tracelab,tl_rand}.jsonl`
+和 `utils/prediction/resp_length_dist_tracelab.json`（只有 `tool_calls` 变），之前由它们派生的
+`datasets/req-priority-trace/tracelab_reqprio.jsonl`、旧版端到端 trace（现仅留实验说明）
 还是旧标签。
 尖括号换成圆括号（`<assign>` → `(assign)`）：label 会被渲染进 `<function=NAME>` 再用
 `<function=([^>\s]+)>` 读回，`>` 会把它截断。
@@ -197,7 +199,7 @@ TraceLab 唯一 KV 是 DRAM 的 4.5 倍，所以够。到达率按各自实测�
 | 删掉的 | 原来做什么 |
 |---|---|
 | `validate_premises.py` / `validate_tracelab.py` | 离线验证 tool call 类型能否预测 dram-safe，并写在线判据的查表 `tool_resp_len.json` |
-| `tool_resp_len.json`（两份） | 旧在线判据的查表（开关 `KVPILOT_TOOL_RESP_LEN_PATH`，已删）；现在的在线判据用 `paper-figure/algorithm/resp_length_dist_<dataset>.json`，见 [kv-placement.md](kv-placement.md) |
+| `tool_resp_len.json`（两份） | 旧在线判据的查表（开关 `KVPILOT_TOOL_RESP_LEN_PATH`，已删）；现在的在线判据用 `utils/prediction/resp_length_dist_<dataset>.json`，见 [kv-placement.md](kv-placement.md) |
 | `req_ratio.json` | HBM 分布图的 y 轴（`utils/plot_hbm_pool_distribution.py --ratios`） |
 | `build_measured_safe.py` / `score_measured.py` / `fit_constants.py` / `ceiling.py` | 实测 dram-safe 与理论判据对账 |
 | `swe_trace.json` / `multiturn_schedule.jsonl` | `benchmark_serving_multi_turn.py` 的 SWE 输入与调度记录 |

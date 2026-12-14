@@ -103,7 +103,7 @@ BLOCK = 512
 # Eval-EXP1 round-2 runs it evicted at used_ratio 0.81-0.84 (median), yet LRU's
 # DRAM hits match these runs better at 0.9 (the master's order is not modeled).
 WATERMARK = 0.9
-COEFFS = ROOT / "paper-figure/Figure3-request-safe/fit_times2_swe.json"
+COEFFS = ROOT / "experiments/motivation/storage-boundary/fit_times2_swe.json"
 # Per model, 1P1D at TP 2 unless named (default service settings, GPU_MEM_UTIL 0.9):
 #   block      vLLM block = LMCache chunk, tokens
 #   hbm        prefill KV pool, blocks
@@ -124,25 +124,25 @@ PROFILES = {
                   "job": (0.0, 1.6, 21.4)},
     "qwen3.6": {"block": 1536, "hbm": 3485, "block_gib": 15 / 1024, "kv_layers": 10,
                 "hybrid": True, "states": 3,
-                "coeffs": ROOT / "paper-figure/Figure3-request-safe/fit_times2_qwen3.6_k160.json"},
+                "coeffs": ROOT / "experiments/motivation/storage-boundary/fit_times2_qwen3.6_k160.json"},
     # 1P1D at TP 4: the 2 KV heads are replicated, a rank's KV per token stays.
     "qwen3.6-tp4": {"block": 1024, "hbm": 6912, "block_gib": 10 / 1024, "kv_layers": 10,
                     "hybrid": True, "states": 3,
-                    "coeffs": ROOT / "paper-figure/Figure3-request-safe/fit_times2_qwen3.6-tp4_k160.json"},
+                    "coeffs": ROOT / "experiments/motivation/storage-boundary/fit_times2_qwen3.6-tp4_k160.json"},
     # Qwen3.6 FP8 weights at TP 2: KV (BF16) and states as the BF16 TP 2 profile.
     # pre: send -> prefill admission as default_cost's, fitted on the
     # Eval-EXP1 round-2 SWE runs (lru / belady / exclb alike).
     "qwen3.6-fp8": {"block": 1536, "hbm": 3485, "block_gib": 15 / 1024, "kv_layers": 10,
                     "hybrid": True, "states": 3, "pre": (5.0, 0.27, 0.27, 0.27, 0.27),
                     "excl_save": (0.65, 0.83, 0.08), "job": (1.0, 0.61, 10.5),
-                    "coeffs": ROOT / "paper-figure/Figure3-request-safe/fit_times2_qwen3.6-fp8_k160.json"},
+                    "coeffs": ROOT / "experiments/motivation/storage-boundary/fit_times2_qwen3.6-fp8_k160.json"},
     # Qwen3.8-Flash-Next at TP 4: 12 QSA layers whose values also carry the
     # indexer keys (64 KiB per block); states of 3 GDN groups and the PLE
     # short conv.
     "qwen3.8": {"block": 1024, "hbm": 3071, "block_gib": 12 * 1.0625 / 1024, "kv_layers": 12,
                 "hybrid": True, "states": 4, "pre": (5.1, 0.37, 0.37, 0.37, 0.37),
                 "excl_save": (0.0, 1.6, 0.0), "job": (0.0, 0.55, 13.3),
-                "coeffs": ROOT / "paper-figure/Figure3-request-safe/fit_times2_qwen3.8-ep_k160.json"},
+                "coeffs": ROOT / "experiments/motivation/storage-boundary/fit_times2_qwen3.8-ep_k160.json"},
 }
 STRATEGIES = ("lru", "belady", "beladyx", "ca", "incl", "incp", "excl", "exclu", "exclb", "exclnd")
 BELADY = ("belady", "beladyx")

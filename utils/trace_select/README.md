@@ -1,6 +1,6 @@
 # 按 session 挑 SWE：HBM safe : DRAM safe ≈ 1:2
 
-SWE 按 request-safe（`paper-figure/Figure3-request-safe`）实测是 HBM 14.3% / DRAM 69.2% / SSD 16.4%，
+SWE 按 request-safe（`experiments/motivation/storage-boundary`）实测是 HBM 14.3% / DRAM 69.2% / SSD 16.4%，
 HBM : DRAM ≈ 1:4.8。这里从全量 SWE 里挑整条 session，让这个比例到 1:2，产出
 `datasets/agent-traces/swe-smith-trajectories/` 下两条 trace：
 
@@ -78,7 +78,7 @@ session 的另一半轮次只有 1:4.3，挑中的主要是测量噪声。按概
 | 每轮 append（`input − prefix_length`，中位） | 416 | 218 |
 | 输出 tool：`str_replace` / `view` / `find` / `submit` | 19.3% / 25.0% / 4.1% / 5.8% | 11.5% / 19.7% / 8.5% / 9.8% |
 
-**GPU 实测（2026-11-10，request-safe 同一套测法，`paper-figure/Figure3-request-safe/raw/swe_hbm1to2/`）**：
+**GPU 实测（2026-11-10，request-safe 同一套测法，`experiments/motivation/storage-boundary/raw/swe_hbm1to2/`）**：
 5833 行 HBM 27.5% / DRAM 57.8% / SSD 14.7%，HBM : DRAM = 1:2.10，和期望的 1:2.03 一致。概率表只用
 `raw/swe` 建，这是样本外检验。按预测的 SSD 占比把 368 个 session 分四档，预测 SSD 27.4% / 18.5% /
 13.4% / 6.2%，实测 26.2% / 17.9% / 13.0% / 5.7%：按 SSD 挑 session 也成立，只是系统性高估约 0.5–1 个百分点。

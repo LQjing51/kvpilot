@@ -1,18 +1,18 @@
 # 论文图规范：复现与画图风格
 
 两部分：**怎么存**（让每张论文图都能从原始日志重新跑出来），**怎么画**（OSDI 的风格，
-落在 `paper-figure/paperstyle.py`）。日常探索用的图不受本规范约束，放在各自的
+落在 `experiments/common/paperstyle.py`）。日常探索用的图不受本规范约束，放在各自的
 `dynamo-log/<run>-logs/` 即可；**只有我说某张图要进论文，才按下面建目录**。
 
 ## 一、复现规范
 
 ### 目录结构
 
-论文图放在仓库根目录 `paper-figure/`，一张图（或一组共用同一次实验的子图）一个目录：
+论文图放在仓库根目录 `experiments/`，一张图（或一组共用同一次实验的子图）一个目录：
 
 ```
-paper-figure/
-├── paperstyle.py              共享样式，所有 plot.py import 它
+experiments/
+├── common/paperstyle.py              共享样式，所有 plot.py import 它
 └── <fig-name>/                如 motivation-wait-by-dram-hit
     ├── README.md              测试说明（模板见下）
     ├── raw/                   原始日志，原样拷贝，不改名不裁剪
@@ -32,18 +32,16 @@ paper-figure/
 
 - 原样从 `dynamo-log/<run>-logs/` 拷过来。**不放中间产物**（csv、sqlite 等），那些由
   `plot.py` 现算。
-- 拷之前在 GPU 上 `ls -la` 看一眼大小。单文件 >50MB 的（toolagent 这种 23K 请求的
-  prefill log 约 90MB）先 `gzip`，`plot.py` 直接读 `.gz`；**>100MB 的不能进 git**
-  （GitHub 单文件上限），在 `.gitignore` 里排除，README 写明它在 GPU 上的绝对路径。
-- `.nsys-rep`（每份约 250MB）**一律不入库**。图若依赖 nsys，README 写清 GPU 上的路径
-  和重新导出的命令。
+- `raw/` 原件在本地保存，不放进 Git。每组在实验目录保存 `raw.sha256`，用 `shasum -a 256 -c raw.sha256` 核验。
+- 多组共用日志时只存一份，例如 prediction 直接读 end-to-end 的 LRU 记录。在 README 中明确依赖。
+- 历史方案的说明、图和绘图源码移至 `backup/`；不在该目录放日志。
 
 **`plot.py`：一个脚本完成全部**
 
-- 输入只有 `raw/`，输出只有同目录下的 PDF。`python3 plot.py` 无参数即可运行。
+- 输入为 `raw/` 和 README 中列出的共用输入，输出只有同目录下的 PDF。`python3 plot.py` 无参数即可运行。
 - 解析日志、拼表、聚合、画图都写在这一个文件里，**不 import `utils/` 下的脚本**——
   `utils/` 会继续改，论文图要冻结在投稿那一刻的口径。可以从 `utils/` 复制代码进来。
-- 开头 `sys.path.insert(0, <paper-figure 目录>)` 后 `from paperstyle import *`。
+- 开头 `sys.path.insert(0, <experiments/common 目录>)` 后 `from paperstyle import *`。
 - 运行时打印图上每一个标注数字的来源值（例如「hit ≥ 90%：37%，等待占比 73%」），
   正文引用的数字从这里抄，不要从别处算。
 - 只出 PDF，不出 PNG。自己要看就 `qlmanage -t -s 1600
@@ -92,7 +90,7 @@ python3 plot.py
 来源：读了 `~/Desktop/paper-all/paper/` 下的 OSDI 论文。渲染查看了 6 篇的图页
 （DistServe、Llumnix、InfiniGen、Parrot、ECHO、No Buffer No Bottleneck），另外 4 篇
 （Sarathi-Serve、Contextra、Prism、Simple is Better）只读了文字和 `pdffonts`。
-样本不大，下面是共性，不是硬规则。实现都在 `paper-figure/paperstyle.py`。
+样本不大，下面是共性，不是硬规则。实现都在 `experiments/common/paperstyle.py`。
 
 ### 尺寸与布局
 
@@ -178,7 +176,7 @@ python3 plot.py
 - 不要每个 panel 各放一个图例。
 - **图例只放大类**（如 Compute / Load）。同一大类下的多条线**同色同线型**，不再用深浅或虚实区分，
   **名字直接写在线旁边**（如 `suffix 100`、`DRAM`）：贴在线上方、顺着线的斜率倾斜、和线同色、加白边避免被别的线压住。
-  标签放在各条线彼此分开、不和交叉点重叠的位置。见 `paper-figure/context-time/plot.py` 的 `label()`。
+  标签放在各条线彼此分开、不和交叉点重叠的位置。见 `experiments/context-time/plot.py` 的 `label()`。
 
 ### 线与标记
 

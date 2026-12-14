@@ -46,14 +46,14 @@ HBM → DRAM → SSD 连续读，不会出现 DRAM 中间夹着 SSD 的情况。
 | `KVPILOT_PLACEMENT` | 空 | 见上表 |
 | `KVPILOT_ONLINE_PREDICT` | `0` | 判据来源：`0` 查表，`1` 在线预测。只在设了策略时用 |
 | `KVPILOT_OFFLINE_TABLE` | 无 | `0` 时必填：判据表 `utils/placement_ab/signal_<trace>.json`（格式见下文「A/B」），按请求 id 开头 8 位的回放行号取 `next_tier` / `next_time`。查不到的行直接报错 |
-| `KVPILOT_TOOL_RESP_DISTRIBUTION_PATH` | 无 | `1` 时必填：`paper-figure/algorithm/resp_length_dist_<dataset>.json`。按本轮的 tool call 组合取 tool 响应长度分布；没见过的组合用全部 label 的混合分布。两个数据集的 label 不重叠，用错文件时几乎每轮都落到混合分布，D 侧日志的 `label_misses` 会接近 `labels_seen` |
-| `KVPILOT_TIME_COEFFS_PATH` | 无 | 除 LRU 外都必填（`1` 时 D 侧也用）：时间模型（`kvpilot_time_model.py`）的系数，`paper-figure/Figure3-request-safe/fit_times2_swe.json`（`fit_times2.py`）。旧格式（`fit_times_swe.json`、`safe_boundary_coeffs.json`）启动报错。在线预测对响应长度分布取期望得三档 time，按系数里的 `thresh` 定 tier；P 用它算 tier 和 penalty，并核对系数里的 `chunk` 等于 `max_num_batched_tokens` |
+| `KVPILOT_TOOL_RESP_DISTRIBUTION_PATH` | 无 | `1` 时必填：`utils/prediction/resp_length_dist_<dataset>.json`。按本轮的 tool call 组合取 tool 响应长度分布；没见过的组合用全部 label 的混合分布。两个数据集的 label 不重叠，用错文件时几乎每轮都落到混合分布，D 侧日志的 `label_misses` 会接近 `labels_seen` |
+| `KVPILOT_TIME_COEFFS_PATH` | 无 | 除 LRU 外都必填（`1` 时 D 侧也用）：时间模型（`kvpilot_time_model.py`）的系数，`experiments/motivation/storage-boundary/fit_times2_swe.json`（`fit_times2.py`）。旧格式（`fit_times_swe.json`、`safe_boundary_coeffs.json`）启动报错。在线预测对响应长度分布取期望得三档 time，按系数里的 `thresh` 定 tier；P 用它算 tier 和 penalty，并核对系数里的 `chunk` 等于 `max_num_batched_tokens` |
 | `KVPILOT_SSD_OFFLOAD_PATH` | 空 | Mooncake SSD offload 目录（空 = 关），见下文「L4」 |
 | `KVPILOT_SSD_READ_GIBPS` | 空 | SSD loader 读带宽限速（模拟慢盘） |
 | `KVPILOT_LOAD_STALL` / `GET_HBM_POOL_DISTRIBUTION` | `true` / `false` | 观测，见 [observability.md](observability.md) |
 | `MOONCAKE_EVICTION_HIGH_WATERMARK` | `0.9` | `dynamo_script.sh` 传给 mooncake_master，所有策略同一个默认值（每 rank 100 GiB、TP2 时 0.9 留约 218K token 空闲）；同时 export 给 worker，no-evict 按它算 DRAM 剩多少 |
 | `KVPILOT_MOONCAKE_METRICS` | `http://127.0.0.1:9005/metrics` | `dynamo_script.sh` 设（master 的 `-metrics_port 9005`）：no-evict 的 P 从这里读 master 的 DRAM 占用（`master_allocated_bytes` / `master_total_capacity_bytes`），其余策略不读 |
-| `KVPILOT_BLOCKWISE_LAYOUT` | `minhbm` | 只用于 `exclusive-penalty-blockwise-unblocking`，消融（`paper-figure/Eval-EXP-ablation`）用：`maxhbm` 换成同一目标下 HBM 最多的布局（不放 DRAM：HBM 最少、其余全放 SSD 仍 safe，`kvpilot_blockwise.place_maxhbm`），`minhbm` 是 `place` |
+| `KVPILOT_BLOCKWISE_LAYOUT` | `minhbm` | 只用于 `exclusive-penalty-blockwise-unblocking`，消融（`experiments/ablation`）用：`maxhbm` 换成同一目标下 HBM 最多的布局（不放 DRAM：HBM 最少、其余全放 SSD 仍 safe，`kvpilot_blockwise.place_maxhbm`），`minhbm` 是 `place` |
 | `KVPILOT_EXCL_BLOCKING` | `0` | 只用于 `exclusive-penalty-blockwise-unblocking`，消融用：`1` 不留预留、不借块，准入要整条 prompt 放得下，不够就下沉 held 块等写回（同 `exclusive-penalty-reqwise`）。没有预留，长 prompt 后面的 chunk 可能分不到块，vLLM 就会抢占（混合模型 HBM 小，常见）；被抢占的请求还没结束，`kv_cache_manager.free` 不把它交给 `track`（交了会和它恢复后结束时的那次重复，`Claims` 里留下失效的 owner）。run_ab 的 `exclbm` = maxhbm，`exclbmb` = maxhbm + blocking；消融的固定 suffix 判据表用 `make_model_table.py --fixed-suffix mean\|p<k>`，run_ab 用 `AB_TABLE` 指过去 |
 | `KVPILOT_EXCL_PREALLOC_BLOCKS` | `0`（关） | unblocking（缺块做法 `lend`）：worker 提前给接下来最先被借走 / 下沉的这么多块 held 块申请好 DRAM 副本，借块时不在 forward 线程上 PutStart，见下文「借块的副本预申请」 |
 | `KVPILOT_EXCL_SHORTFALL` | `lend` | 只对 `exclusive-penalty-reqwise-unblocking`：分配缺 HBM 时怎么办，`lend` / `wait` / `drop`，见下文「缺块时的三种做法」。只有 vLLM 读，设给别的策略启动报错 |
@@ -225,7 +225,7 @@ CachedAttention（Gao et al., USENIX ATC '24）§3.3 的 scheduler-aware fetchin
   −12.8%～−65.5%；Belady 17 个点更低，最高档只有 SWE Qwen3.8 RPM 300 CachedAttention 更低（563.6 对 591.1 ms，分不开）；
   KVPilot 18 个点都最低。HBM 命中和 LRU 差不多，收益来自排队期间预取进 DRAM（最高档 DRAM 命中 25–60%）。
   SWE Qwen3-30B RPM 300 上之前三版 1923.7（第一版）、1413.6（让路到 prefill 结束）、1692.5（不让路），现在 831.7 ms。
-  详见 [Eval-EXP1-Final README](../paper-figure/Eval-EXP1-Final/README.md)「CachedAttention」。
+  详见 [Eval-EXP1-Final README](../backup/end-to-end/four-policies/README.md)「CachedAttention」。
 
 ## strata
 
@@ -256,9 +256,9 @@ balanced batch formation（Algorithm 1）和 §4.2.1 的存储预取。没做：
 - 日志：P 启动 `KVPilot strata R=...`；最多 30 s 一行 `KVPilot strata waiting=... stored=... batch_sizes={每步新进批的请求数: 步数}
   stats={'steps', 'batched', 'deferred', 'refilled', 'reordered', 'touched', 'prefetch', 'idle', ...}`；整批加载的请求
   `KVPilot prelookup retrieve ... (batched N)`。`gpu_stall` 仍按请求记，成批时一步的等待会算到这一步每个有加载的请求上：
-  按请求求和会重复计，用 `paper-figure/Eval-EXP1-batch/exposed_load.py` 按合并加载分组去重后才能和别的臂比
+  按请求求和会重复计，用 `utils/placement_ab/exposed_load.py` 按合并加载分组去重后才能和别的臂比
   （见 docs/observability.md）。命中按请求记，不受影响。
-- **真机**（2026-12-03，Taiji-GPU-2，SWE Qwen3-30B RPM 300，`paper-figure/Eval-EXP1-batch/raw/swe/q30/300/strata/`；
+- **真机**（2026-12-03，Taiji-GPU-2，SWE Qwen3-30B RPM 300，`历史 batch/raw/swe/q30/300/strata/`；
   另外四臂是 Eval-EXP1-Final 的，同机重跑的 LRU 在 `lru-g2/`）。第 202 行起 1298 条，TTFT（ms）：
 
   | | 均值 / p50 / p90 / p99 | prefill | 排队 | prompt token 从 HBM / DRAM / SSD |
@@ -316,7 +316,7 @@ HBM / DRAM 里每个 block 只存一份，放在下一轮需要的那一层（ti
 整段搬，回到 SSD 的块只有没写过 SSD 的要写。2026-11-25 之前换层会删 SSD 副本、没有下一轮会把只在 HBM 的块写到
 SSD：Eval-EXP1 的 SWE 上 Qwen3-30B blockwise 写 SSD 22294 块，一半是离开 SSD 后又写回来的，比 write-through
 （16201 块）还多；req unblocking 写 SSD 的块 37% 是没有下一轮时写的。这些写和别的请求的 SSD 读抢盘，撞上的混合
-请求每条慢 30–38 ms（`paper-figure/Eval-EXP1/README.md`）。改后验证（2026-11-25）：vLLM `test_kvpilot_exclusive.py`、
+请求每条慢 30–38 ms（`backup/end-to-end/initial/README.md`）。改后验证（2026-11-25）：vLLM `test_kvpilot_exclusive.py`、
 Mooncake `KvpExclusive*` 单测、`check_excl_writer.py` 都过；Qwen3-30B blockwise 冒烟（Eval-EXP1 SWE trace 前 600 条）
 601 次判据写 DRAM 7728 块、SSD 4751 块、删 DRAM 副本 2627 块、没有下一轮直接释放 251 块，594 个 job 无 skipped /
 failed / no_room，留着 SSD 副本的块写 DRAM 全部分到了内存副本。
@@ -413,7 +413,7 @@ failed / no_room，留着 SSD 副本的块写 DRAM 全部分到了内存副本�
   Qwen3.8 8 + 4 = 12，Qwen3.6 FP8 6 + 3 = 9；Qwen3-30B 没有状态组，仍是 16）。2026-11-26 之前只算 KV：Qwen3.8 在 Eval-EXP1-new SWE RPM 60 的 blockwise 上，
   一条 29K token 的冷 prompt 算完第一个 chunk 后，空闲补到 8 块就不再下沉，第二个 chunk 要的比 8 块多，前面的判据都已
   到齐、没有别的东西会释放块，P 永久卡住（`Running: 1, Waiting: 8`，HBM 99.5%）。日志留在
-  `paper-figure/Eval-EXP1-new/raw-rpm/swe/q38/60/exclb-hang/`。
+  `历史 raw-rpm/swe/q38/60/exclb-hang/`。
 - 第一版（2026-11-21 下面的真机结果）只在分配失败时才借：空闲块够时 prefix 直接从空闲池拿，平均每次准入加载 17 块，
   比预留还多，一次准入就把预留吃光；预留又只在判据到达时补，下一条请求连 2–5 块的 suffix 都分不到，被挡的 15 条里
   14 条是这样。
@@ -428,7 +428,7 @@ failed / no_room，留着 SSD 副本的块写 DRAM 全部分到了内存副本�
      加载的第 l 层，所以也排在 evict 之后。
   4. `Evictor.finish`（单独线程）：等最后一层拷完，先把组设成 DRAM 和它的 DRAM → SSD penalty（PutEnd 时组是 SSD
      会被推去 offload），再 `PutEnd`。
-- **代价**（`utils/ssd_load_check/test_loader.py check-evict`，单卡、无计算，两个 loader 都逐字节核对过）：32K token
+- **代价**（`tests/ssd_load_check/test_loader.py check-evict`，单卡、无计算，两个 loader 都逐字节核对过）：32K token
   的 DRAM 加载 31.3 ms；借出其中 16 / 32 / 64 块（1/4、1/2、全部）时 32.9 / 33.5 / 37.8 ms。串行的话全部借出要
   多一倍。prepare 的 PutStart 在 forward 线程上，日志里看 `put_start_ms`。
 - **DRAM 空闲**：借块的写不能等 DRAM 往 SSD 下沉，要求 DRAM 留够空闲（约 100K token）。默认水位 0.9 留约 218K token，
@@ -451,7 +451,7 @@ failed / no_room，留着 SSD 副本的块写 DRAM 全部分到了内存副本�
 
 **借块的副本预申请**（`KVPILOT_EXCL_PREALLOC_BLOCKS=W`，默认关）：借块时 worker 要先给每个借出块的每一层 PutStart
 一个 DRAM 副本（`Evictor.prepare`，forward 线程，加载开始前），一块 48 个对象，约 0.25 ms，64K prefix 借 113 块时
-26–30 ms，全部露出（`paper-figure/Eval-EXP3-perreq`）。开了之后，scheduler 每次补预留后（每个判据、每次分配之后）
+26–30 ms，全部露出（`experiments/exclusive-storage/per-request`）。开了之后，scheduler 每次补预留后（每个判据、每次分配之后）
 按借块 / 下沉的顺序取前 W 块 held 块，名单变了就随下一步的 metadata（`kvx_prealloc`）发给每个 worker。只在快缺块时
 保有名单：空闲块少于「预留 + W」开始，多于「预留 + 2W」发空名单、池子全部撤销——HBM 有富余时不会借块，副本只会
 在 master 和 worker 上来回申请撤销（Eval-EXP-ablation 的 Qwen3-30B RPM 180，minHBM 下空闲块始终 ≥ 967，一块没借，
@@ -528,7 +528,7 @@ P 启动行 `KVPilot exclusive unblocking: reserve=16 blocks shortfall=<取值>`
 在 unblocking 上把放置和 penalty 从「整个请求一层」改成按块：一轮的 n 个整块 prompt 是下一轮的 prefix，头部 h 块放
 HBM，接着 d 块 DRAM，尾部 x 块 SSD（`kvpilot_blockwise.py`，时间模型系数 `KVPILOT_TIME_COEFFS_PATH`）。
 
-- **时间模型**（`kvpilot_time_model.py`，系数由 `paper-figure/Figure3-request-safe/fit_times2.py` 拟合）：下一轮
+- **时间模型**（`kvpilot_time_model.py`，系数由 `experiments/motivation/storage-boundary/fit_times2.py` 拟合）：下一轮
   suffix s、prefix p，D / X 个 token 从 DRAM / SSD 读（其余命中 HBM）时：
   - 计算：suffix 按 chunk（8192）切；一个 n token 的 chunk 在 q token 上下文后耗时
     d + b·pad(n) + a·n·(q + n/2) + e·q，n ≤ 1024 时按 cudagraph 补齐后的大小 pad(n)、用 graph 的 d / b，否则用 eager 的。
@@ -538,14 +538,14 @@ HBM，接着 d 块 DRAM，尾部 x 块 SSD（`kvpilot_blockwise.py`，时间模�
     w = ω·C₀ + w0。是 max(C₀ + first, L + F) 的平滑版：离折点远时就是 max；折点附近有几层的加载晚于计算到达，
     多露出最多约 0.7·w。过渡宽度随计算时间变宽（每层越长，抖动越大）。拟合值 F = 9.7 ms、ω = 0.158、w0 = 2.3 ms。
   - 验证（都没参与拟合）：只用 `swe` 拟合，在 `swe_reqprio`、`swe_hbm1to2` 上纯计算误差中位 5–7%（旧模型 8–9%），
-    SSD 3–4%；`utils/ssd_load_check` 的两批网格（DRAM+SSD 混合、头部 HBM + DRAM/SSD）e2e 误差中位 2.2–2.5%、
+    SSD 3–4%；`tests/ssd_load_check` 的两批网格（DRAM+SSD 混合、头部 HBM + DRAM/SSD）e2e 误差中位 2.2–2.5%、
     p90 8–10%（旧模型 7.6–7.9% / 13–21%，整体高估约 6%）。混合加载用 max 而不是相加：有 SSD 时实测加载时间和
     max 形式差中位约 ±1%，相加高估 17–30%。剩下的误差主要在 suffix 很短（≤ 64）、prefix 很长的小请求上。
 - **放置**：在 suffix 分布的 95% 分位点上 safe（取分布里满足 P(S ≥ s) ≥ 95% 的最大的 s，不插值；查表时就是那一个值），
   safe 即 (e2e − C) / C < `thresh`。先取最少的 HBM 块（其余全放 DRAM 时 safe），再在这个 HBM 数下取
   最多的 SSD 块。stats `placed_hbm/dram/ssd`。`thresh` **只来自系数文件**（`KVPILOT_TIME_COEFFS_PATH` 的 `thresh` 字段，
   Figure3 的几份都是 0.05），没有环境变量覆盖；判据表（`make_model_table.py`）的 tier 也按它定。要换阈值就复制一份
-  系数文件改这个字段，运行和判据表都指向它（`paper-figure/Eval-EXP1-new/coeffs_<model>_t1.json`，1%）。模拟器里
+  系数文件改这个字段，运行和判据表都指向它（`experiments/common/coeffs_<model>_t1.json`，1%）。模拟器里
   设 `M.thresh` 不会传到真机：2026-11-25 Eval-EXP1-new 模拟按 1%、真机按 5% 跑，blockwise 比模拟慢了 2–3 ms。
 - **块 penalty** = 这一块下沉一层后下一轮 TTFT 的期望增加（对整个 suffix 分布取期望），算的时候它后面同层的块已经
   下沉了：HBM 的最后一块是 E(d+1, x) − E(d, x)；DRAM 第 j 个（从尾数）是 E(d−j, x+j) − E(d−j+1, x+j−1)。一个请求内
@@ -600,7 +600,7 @@ blockwise 的判据先按「最低能 safe 的层」放，放不下由各层自�
   准入要借块（1000–2700 块）；留 128 块后借块降到 0–100 块。Qwen3-30B、Qwen3.6 留 16 和 128 一样。
 - 模拟（EXP1 的设置：实测回放的到达时间、1% 系数、各模型容量）：6 个子图 18 档 RPM 都比 blockwise 快，TTFT
   −0.5%～−4.2%；SWE Qwen3-30B 露出的加载占 prefill 1.6% → 0.8%，从 SSD 读的 prompt token 16.1% → 6.2%。
-- **真机**（2026-11-29，Taiji-GPU-2，SWE Qwen3-30B RPM 300，`paper-figure/Eval-EXP1-new/raw-rpm/swe/q30/300/exclnd/`，
+- **真机**（2026-11-29，Taiji-GPU-2，SWE Qwen3-30B RPM 300，`历史 raw-rpm/swe/q30/300/exclnd/`，
   同机 blockwise `exclb-g2/`，第 202 行起 1298 条）：
 
   | | TTFT 均值 / p50 / p90 | prefill（stall） | prompt token 从 HBM / DRAM / SSD | master 沉到 SSD |
@@ -623,7 +623,7 @@ blockwise 的判据先按「最低能 safe 的层」放，放不下由各层自�
 图解见飞书「混合注意力」（`Gb5fdK0g5oznNXxJRoUcia8mnxe`）。**线性注意力状态从不卸载，只从 HBM 命中**；KV 照旧跨
 HBM / DRAM / SSD 放置、逐层加载，五个策略都是这样（2026-11-23 定的方案一）。
 
-正确性（2026-11-23 通过，TP2 和 TP4）：`utils/hybrid_check/run_check.sh` 起 1P1D（LRU、SSD offload；`TP_SIZE`、
+正确性（2026-11-23 通过，TP2 和 TP4）：`tests/hybrid_check/run_check.sh` 起 1P1D（LRU、SSD offload；`TP_SIZE`、
 `SEEDS` 可设），`check_state_reuse.py` 让同一 prompt 的 KV 分别从 HBM / DRAM / SSD 复用、状态从 HBM；prefill 日志核对
 来源（`hit=` HBM KV，`dram=` 外部加载）。判据是 **DRAM / SSD 复用和 HBM 命中的输出逐字一致**。和冷算（[3]）比只是
 参考：TP4 下 4 个种子里有 2 个，HBM 命中（vLLM 原生前缀缓存，不经过 LMCache）和冷算在几十个字符后分叉，DRAM 复用
@@ -706,7 +706,7 @@ connector 实现 `SupportsHMA`，`request_finished_all_groups` 只交注意力�
 
 **时间模型**：prefill 的切步按对齐模式（`kvpilot_time_model.compute_features(align=1536)`：非最后一步向下取整到
 1536 的倍数，并在最后一个完整块边界切一刀，10,000 token 冷算是 7680 + 1536 + 784）。系数由
-`paper-figure/Figure3-request-safe` 用同一套 request-safe 测法在 Qwen3.6 上测（`make_trace.py --model qwen3.6`，prefix
+`experiments/motivation/storage-boundary` 用同一套 request-safe 测法在 Qwen3.6 上测（`make_trace.py --model qwen3.6`，prefix
 按 1536 对齐），`fit_times2.py --block 1536 --align` 拟合，文件里带 `align`，P 启动时核对。
 
 **块大小**：D 侧阈值和在线预测按 engine 的块大小；Belady 的 `next_uses` 每 1536 token 取 3 个 trace hash id；判据表
@@ -721,7 +721,7 @@ DRAM、模型 HBM（123 / 1102 行），即模型偏保守。2026-11-23 之前�
 里每个模型的块、HBM 块数、每块字节数和时间模型模拟；混合模型的状态每个 3 块、只在 HBM，持有规则同上。prefill 之外
 的开销默认用 Qwen3-30B 拟合的那套（exclusive 的接纳前开销每千命中 token 少约 0.4 ms），Qwen3.6 FP8 和 Qwen3.8 用各自
 实测的 `pre`（和放置无关）；exclusive 不 write-through、prefill 比时间模型快的部分是 `excl_save`。两项都是 2026-11-25
-从 Eval-EXP1 第二轮 SWE 的实测拟合的，之前的模拟高估了混合模型上 exclusive 的收益（见 `paper-figure/Eval-EXP1/README.md`）。
+从 Eval-EXP1 第二轮 SWE 的实测拟合的，之前的模拟高估了混合模型上 exclusive 的收益（见 `backup/end-to-end/initial/README.md`）。
 `search_trace_models.py` 在同一条候选 trace 上把几个模型都模拟一遍。
 
 **Qwen3.6 TP2 上放置几乎没有收益**（2026-11-23，模拟器 + 时间模型）：每 rank 每 token 的 KV 只有 10 KiB，H20 上
@@ -736,7 +736,7 @@ LRU 丢状态整段重算，TTFT 是其余四个的 4–8 倍，但那四个仍�
 共用 SSD）。但默认 HBM 6912 块（708 万 token）装得下整条 k160，五个策略模拟几乎相同；要 LRU 读 SSD 得让活跃 prompt
 超过 DRAM（944 万 token），所以 A/B 改用各模型共用的 `sweblock512`（`swe_blockprio_k512.jsonl`，见
 [block-priority-trace README](../datasets/block-priority-trace/README.md) 末节），尚无真机结果。详见
-[Figure3 README](../paper-figure/Figure3-request-safe/README.md)「Qwen3.6 TP4」。
+[Figure3 README](../backup/motivation/request-safe/README.md)「Qwen3.6 TP4」。
 
 ### Qwen3.8-Flash-Next（TP 4）
 
@@ -770,12 +770,12 @@ key，打分后选 2048 个 token；主注意力 24 个 Q 头、2 个 KV 头 × 
   环形缓冲组算作 scratch。异步调度自动关闭（PLE 的 n-gram 上下文，见 [pitfalls.md](pitfalls.md)）。开专家并行
   （2026-11-25 起；之前不开，见 [pitfalls.md](pitfalls.md)「FP8 模型开专家并行」），时间模型 `fit_times2_qwen3.8-ep_k160.json`。
 
-**正确性**（2026-11-24，`utils/hybrid_check/run_check.sh`，`ROOT=/root/q38 TP_SIZE=4 MODEL=<Qwen3.8> SEEDS="0 1"`）：
+**正确性**（2026-11-24，`tests/hybrid_check/run_check.sh`，`ROOT=/root/q38 TP_SIZE=4 MODEL=<Qwen3.8> SEEDS="0 1"`）：
 DRAM / SSD 复用与 HBM 命中的输出逐字一致（两个种子全部）；P 日志核对来源（`dram=6144`、SSD 的 `ssd_values=72` =
 12 层 × 6 chunk）。和冷算有分叉，现象同 Qwen3.6（argmax 近似并列）。单机还用 needle（6.7K token 前埋的数字，冷算
 和前缀命中都答对）和「prompt + 输出整体 prefill，看每个生成位置的 argmax」检查过 decode 路径（`tools/kvpilot/qwen38_smoke.py`）。
 
-**request-safe 与时间模型**：见 [Figure3 README](../paper-figure/Figure3-request-safe/README.md)「Qwen3.8」。prefill
+**request-safe 与时间模型**：见 [Figure3 README](../experiments/motivation/storage-boundary/README.md)「Qwen3.8」。prefill
 很慢（每千 token 约 85 ms，Qwen3.6 TP4 的数倍：0.23 上没有融合 kernel），加载大多被盖住：prefix 全从 SSD 只比
 全在 HBM 慢 12%。
 
@@ -817,7 +817,7 @@ DRAM / SSD 复用与 HBM 命中的输出逐字一致（两个种子全部）；P
 ## A/B
 
 `bash utils/placement_ab/run_ab.sh <lru|belady|ca|incl|incp|excl|exclu|exclb> <数据集> [tag]`（`ca` = cachedattention，`incp` = inclusive-penalty，`exclu` = unblocking，`exclb` = blockwise；
-除 `lru`、`belady`、`ca` 外各臂的系数默认 `paper-figure/Figure3-request-safe/fit_times2_swe.json`），几臂连着跑用
+除 `lru`、`belady`、`ca` 外各臂的系数默认 `experiments/motivation/storage-boundary/fit_times2_swe.json`），几臂连着跑用
 `run_series.sh lru:swereq:<tag> incl:swereq:<tag> excl:swereq:<tag>`。1P1D，HBM 2361 块、DRAM 每 rank 100 GiB、
 SSD offload，回放 `mooncake_trace_replay.py -p 1 --release-at-first-token --forced-output`：P 上一次只有一个 prefill，
 TTFT 不含排队。各臂只差 `KVPILOT_PLACEMENT`；判据默认查判据表 `signal_<trace 文件名>.json`，`KVPILOT_ONLINE_PREDICT=1` 时在线预测。
@@ -871,7 +871,7 @@ TTFT 不含排队。各臂只差 `KVPILOT_PLACEMENT`；判据默认查判据表 
   session（后一个请求包含前一个请求的全部整块就是它的下一轮），分档和 t1 / t2 / t4 用 `gen_trace.py` 的 Estimator
   （SWE request-safe 实测的近邻）估计。TraceLab（`tlreq`）没有判据表：当时在 GPU 上由 request-safe 日志生成的旧表
   只有分档、没有 t1 / t2 / t4，日志没拉回本机、机器已释放；要用得重跑 TraceLab 的 request-safe
-  （`paper-figure/Figure3-request-safe/raw/run_one.sh tracelab_reqprio`）再生成。
+  （`experiments/motivation/storage-boundary/run_one.sh tracelab_reqprio`）再生成。
 - 离线估计：`dram_miss_sim.py`（LRU 与请求粒度分档，SSD 命中全 load-through）、`excl_sim.py --trace <trace> --raw
   raw/swe_reqprio --lag 10`（exclusive）。
 
@@ -935,7 +935,7 @@ LRU 还差：拟合误差级别的差别把释放顺序的信息全盖掉了。
 露出用 `gpu_stall`（计算流在加载 event 上的空闲，见 [observability.md](observability.md)）。
 
 日志在 GPU 的 `dynamo-log/pab-swe-{lru,penalty}-{v2,py,cap}-logs`。时间模型用同一加载配置下的 request-safe
-拟合（`paper-figure/Figure3-request-safe/`），经 `KVPILOT_TIME_COEFFS_PATH` 传给 P / D；`run_ab.sh` 按其
+拟合（`experiments/motivation/storage-boundary/`），经 `KVPILOT_TIME_COEFFS_PATH` 传给 P / D；`run_ab.sh` 按其
 `c_ssd` 算 Mooncake 的 pending penalty。快加载下 LRU 的露出约 11 ms/请求（`gpu_stall`），收益上限约 8%；
 加载越慢、藏不住的请求越多，收益越大。
 
@@ -1020,7 +1020,7 @@ SSD 命中不写回，见「SSD 命中 load-through 进 DRAM」。
 
 **req-priority trace**（2026-11-11 / 12，两臂都全写回，配置同上）：`datasets/req-priority-trace/` 里按模型估计的收益
 挑 session、轮转发送的两条 trace，分档表来自同一条 trace 的 request-safe 实测。复现、口径、日志都在
-[`paper-figure/Eval-three-req-priority/`](../paper-figure/Eval-three-req-priority/)，数字以它的 `plot.py` 输出为准；「估计」是
+[`experiments/motivation/prefill-breakdown/`](../experiments/motivation/prefill-breakdown/)，数字以它的 `plot.py` 输出为准；「估计」是
 `dram_miss_sim.py` 用实测分档的结果：
 
 | | SWE（5252 条） |
@@ -1165,7 +1165,7 @@ DRAM 每 rank 100 GiB、`-p 1` 首 token 放行；LRU 臂全写回，单副本�
   单独写成一个 bucket。`disagg_lmcache.sh` 把上限设成 48（一个 chunk 的层数）；fork 把心跳固定成
   100 ms（上游默认 10 s），于是一个 value 最多晚约 0.2 s 落到 SSD。
   - 不满一桶只在 DRAM 写满后出现：同一个 chunk 的 48 层被分到多个 client 的 segment，每个 client
-    收到的 key 数不再是 48 的倍数。`paper-figure/Figure2b-safe-suffix-boundary/raw/v1` 第 3 遍
+    收到的 key 数不再是 48 的倍数。`backup/motivation/suffix-search/raw/v1` 第 3 遍
     A 写满后，后面没有新 put（suffix < 512 不存）的 10 条 `[4]` 全部只找到部分 prefix，有新 put 的
     20 条全部完整。
 - Mooncake fork 在非 io_uring 写路径上补了 `fdatasync` + `POSIX_FADV_DONTNEED`
@@ -1201,7 +1201,7 @@ DRAM 每 rank 100 GiB、`-p 1` 首 token 放行；LRU 臂全写回，单副本�
 4. 日志：`KVPilot prelookup retrieve ... ssd_values=N`、`KVPilot cache_use ... ssd_chunks=N`、
    `KVPilot load ... load=X ssd=N`（`load` 从第一次读 SSD 前算到最后一层 scatter 完）。
 
-**实测带宽**（`utils/ssd_load_check/`，两个 TP rank 同时读同一组盘，`/root` 底下 2 块 NVMe 条带，裸读
+**实测带宽**（`tests/ssd_load_check/`，两个 TP rank 同时读同一组盘，`/root` 底下 2 块 NVMe 条带，裸读
 峰值 12.8 GiB/s）：
 
 | prefix | 4K | 16K | 32K–64K |
@@ -1210,10 +1210,10 @@ DRAM 每 rank 100 GiB、`-p 1` 首 token 放行；LRU 臂全写回，单副本�
 | c_ssd（ms / 1K token） | 8.7 | 8.0 | 7.5 |
 
 DRAM 的 c 看测法：两个 rank 同时、没有计算（`test_loader.py bench-dram`）1.4 ms / 1K token；服务内 H2D
-合计最快 0.94，和计算重叠时中位 1.85（`paper-figure/prefix-suffix-compute-vs-load-dram-ssd`）。SSD 约慢 5–8 倍，
+合计最快 0.94，和计算重叠时中位 1.85（`experiments/motivation/compute-vs-load`）。SSD 约慢 5–8 倍，
 服务内和 bench 一致。SSD 线程数 32 低 5–10%，128 反而更差，所以固定 64。
 
-端到端（`utils/ssd_load_check`，2026-11-08，1P2D + cudagraph，warm 只发 prefix，`[1]` / `[2]` /
+端到端（`tests/ssd_load_check`，2026-11-08，1P2D + cudagraph，warm 只发 prefix，`[1]` / `[2]` /
 `[4]` 各用一份不同的、长度相同的 suffix hash，delay = e2e − 同一次 `[1]` 的 e2e）：suffix 4K 的 5 格
 全部 ssd-safe（delay 1.1–2.1%）；suffix 1K 只有 4K prefix 一格（4.6%），其余 12–83%；suffix ≤ 256
 没有一格 ssd-safe，prefix 短时第 0 层等待单独就超过 5%，prefix 长时加载远长于计算。DRAM suffix ≥ 256
@@ -1229,7 +1229,7 @@ DRAM 的 c 看测法：两个 rank 同时、没有计算（`test_loader.py bench
 副本的那个 client，所以 2P 下大量 SSD 命中落在别的 worker 的文件里。Mooncake fork 让 client 在
 `NotifyOffloadSuccess` 里带上 bucket 文件路径，master 存进 `LocalDiskDescriptor.file_path /
 value_offset`（需要同时重编 `mooncake_master` 和 `store`）。A 读自己的文件和 B 读 A 的文件，加载
-时间待用修好的 `make_trace_xworker.py` 重测（`utils/ssd_load_check/run_xworker.sh`，旧数据三个测试
+时间待用修好的 `make_trace_xworker.py` 重测（`tests/ssd_load_check/run_xworker.sh`，旧数据三个测试
 共用 suffix，已删除）。master 快照（msgpack）不存这两个字段。
 
 **已知限制**
@@ -1249,7 +1249,7 @@ value_offset`（需要同时重编 `mooncake_master` 和 `store`）。A 读自�
 （数据只多一次「槽位 → 副本」，由拷贝线程在加载期间完成）。代码里的函数名和日志仍叫 writeback。
 `utils/placement_ab/dram_miss_sim.py` 按全 load-through 建模。
 
-对已有的分层测量（`[4]` 强制从 SSD 读，`utils/ssd_load_check`、Figure2/3）没有影响：那时 DRAM 还有这份 value，
+对已有的分层测量（`[4]` 强制从 SSD 读，`tests/ssd_load_check`、Figure2/3）没有影响：那时 DRAM 还有这份 value，
 master 拒绝追加副本，分配返回 0，什么都不拷。只有 value 真的只剩磁盘副本时才会写进 DRAM。2026-11-11 之前的实验
 （Figure2/3、trace_order、placement_ab 除 `wb*` 之外的臂）都是不写回跑的，现在的代码复现不了这种配置。
 
@@ -1279,7 +1279,7 @@ master 拒绝追加副本，分配返回 0，什么都不拷。只有 value 真�
    （`client_service.cpp:KvpBatchPut{Start,End,Revoke}`、`real_client.cpp:batch_put_{start_local,end,revoke}`）
    把一次 put 拆成三个 master 调用给 Python。
 
-**开销**（2026-11-10，当时的 `utils/ssd_load_check/run_wb_diag.sh half`，按请求交替开关写回，脚本随开关一起删了；
+**开销**（2026-11-10，当时的 `tests/ssd_load_check/run_wb_diag.sh half`，按请求交替开关写回，脚本随开关一起删了；
 `analyze_wb.py` 还在）：每轮先 warm 一段 32K
 prefix，8 轮后它已被 8 GiB/rank 的 DRAM 挤出；写回请求只从 SSD 读它（`[4]`），之后 4 个只命中 HBM 的固定形状
 探针。偶数轮的写回请求写回（约 3000 value/rank ≈ 1.5 GiB），奇数轮不写回，两种在**同一个服务**里对照

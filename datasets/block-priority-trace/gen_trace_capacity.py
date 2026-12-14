@@ -46,7 +46,7 @@ _spec = importlib.util.spec_from_file_location(
     "kvpilot_time_model", ROOT / "vllm-dev/vllm/v1/core/kvpilot_time_model.py")
 tm = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tm)
-COEFFS = ROOT / "paper-figure/Figure3-request-safe/fit_times2_swe.json"
+COEFFS = ROOT / "experiments/motivation/storage-boundary/fit_times2_swe.json"
 M = tm.TimeModel.load(str(COEFFS), gt.B)
 SRC = ROOT / "datasets/agent-traces/swe-smith-trajectories/swe_full.jsonl"
 CHUNK_BLOCKS = 16

@@ -8,34 +8,10 @@
 | `gen_trace_capacity.py` | 生成脚本（读取、回放时间估计、写 trace 复用 `../req-priority-trace/gen_trace.py`） |
 | `sim_placement.py` | 块级模拟：七个策略在一条 trace、一组容量下的命中层、prefill e2e 和 TTFT，见「sim_placement.py」一节 |
 | `search_trace.py` | 用模拟器在 `swe_full` 里搜「最少请求就能分开各策略」的 trace，见末节 |
-| `swe_blockprio.jsonl` | 从 `agent-traces/swe-smith-trajectories/swe_full.jsonl` 生成，判据表 `utils/placement_ab/signal_swe_blockprio.json` |
+| `swe_blockprio.jsonl` | 可选生成，不随仓库分发。从 `agent-traces/swe-smith-trajectories/swe_full.jsonl` 生成，判据表 `utils/placement_ab/signal_swe_blockprio.json` |
 | `swe_blockprio_k160.jsonl` | `search_trace.py` 给默认 HBM 挑的短 trace（1300 条，前 160 条预热），判据表 `signal_swe_blockprio_k160.json` |
-| `swe_blockprio_k512.jsonl` | 各模型共用的 trace（4000 条，前 512 条预热），判据表 `signal_swe_blockprio_k512.json`（Qwen3-30B）、`_b1024.json`（Qwen3.6 TP4），见末节 |
-| `search_trace_models.py` | 同一条候选 trace 在几个模型（`sim_placement.PROFILES`）各自的默认容量下模拟 |
 
-## swe_blockprio：blockwise 下 HBM 和 DRAM 也满
-
-- **每轮的放置**：和 P 上用 oracle 判据时完全一样，用时间模型（`fit_times2_swe.json`）和下一轮的实测 suffix 算
-  blockwise 的 (HBM, DRAM, SSD) 块数和 reqwise 的整段 tier（`kvpilot_blockwise.place` / `reqwise`，这里用二分实现）。
-  一个 session 在两轮之间占着它最近一轮的放置，轮转回放时一层的需求 = 活跃 session 之和。
-- **为什么要缩 HBM**：全量 `swe_full` 里 blockwise 只把 2.6% 的块放进 HBM（每个 session 平均 0.7 块），默认 2361 块
-  的 HBM 要约 480 个 HBM 需求最高的 session 同时进行才填得满，那时 DRAM 超出 5 倍、回放一轮就要 2 万多条请求。
-  所以取 blockwise HBM 需求前 5% 的 session（每个平均 HBM 3.2 块、DRAM 31.7 块，约 1:10），HBM 缩到 600 块
-  （去掉一个 chunk 的预留和最长的 prompt 290 块，能放 held 块的 294 块），DRAM 不变（每 rank 100 GiB，0.9 水位
-  3840 块），两层需求比例正好对上。
-- **进场**：候选随机排序（`--seed 0`），轮转发送；blockwise 平均需求低于 1.2 倍容量（`--over`）时补新 session；回放
-  估到 45 分钟截断。
-- **结果**：6897 条请求、249 个 session。去掉前 1/4 预热后，blockwise 需求中位 HBM 412 块（1.40 倍）、DRAM 4506 块
-  （1.17 倍），两层同时超出的时间占 89%；reqwise HBM 1105 块（3.76 倍）、DRAM 5341 块（1.39 倍）；活跃 prompt KV
-  11189 块，是 DRAM 的 2.9 倍（LRU / inclusive 大量从 SSD 读）。
-- **判据表** `utils/placement_ab/signal_swe_blockprio.json`：`next_suffix` 来自 trace；`next_tier` / `next_time` /
-  `own_tier` 用同一个时间模型算（放置策略只看有没有下一轮和 suffix），不需要 request-safe 实测。
-- A/B：`run_ab.sh <arm> sweblock`，`HBM_BLOCKS` 默认 600。
-
-```bash
-cd datasets/block-priority-trace
-python3 gen_trace_capacity.py   # -> swe_blockprio.jsonl 和判据表；参数见 -h
-```
+旧容量搜索和 K=512 对照见 [历史实验](../../backup/placement/block-priority/trace-selection.md)。当前只随仓库分发 K=160 输入。
 
 ## sim_placement.py：不上 GPU 预测各策略
 
@@ -51,7 +27,7 @@ inclusive 一次删一成，exclusive 一次下沉 / 删掉一成（2026-11-25 �
 早于同 session 下一轮的命中判定；exclusive 往下写走一个串行 writer（每个 job 的耗时按模型的 `job`，由真机 job 日志拟合），
 写完块才离开 HBM、往 SSD 写的块写完才在 SSD 上：写完前到达的请求等写完（LMCache 的 `KVPilot hybrid / exclusive wait`；
 非混合模型 2026-11-25 之前不等、从那里起重算）；放不下时等写完或等判据。exclusive 的 prefill 比时间模型快的部分（不 write-through）按 `excl_save`
-扣掉。这几处是 2026-11-25 对照 Eval-EXP1 第二轮真机查出来的，见 `paper-figure/Eval-EXP1/README.md`「第二轮 SWE 结果」。
+扣掉。这几处是 2026-11-25 对照 Eval-EXP1 第二轮真机查出来的，见 `backup/end-to-end/initial/README.md`「第二轮 SWE 结果」。
 
 **TTFT**（`done − sent`）= 准入前开销 + P 上排队 + 分配阻塞 + prefill e2e：
 - 发送：上一条的首 token 到客户端后 0.6 ms（`-p 1 --release-at-first-token`），或同 session 上一轮 decode 完；
@@ -119,39 +95,3 @@ A/B：`run_ab.sh <arm> sweblock160`，HBM 用默认。真机结果（第 160 条
 inclusive-penalty −19.6%，unblocking −26.5%，blockwise −28.0%；LRU、belady、inclusive-penalty、blockwise 的 TTFT 和模拟差
 不到 4 ms，unblocking 真机比模拟快 8.4 ms，所以 blockwise 对 unblocking 只差 3.7 ± 2.4 ms（模拟 11.3 ms）。逐对结果见
 `docs/kv-placement.md`「A/B」。
-
-## swe_blockprio_k512：各模型共用一条 trace
-
-```bash
-python3 search_trace_models.py --models qwen3-30b,qwen3.6-tp4 --ks 256,384,512,768 --pools 20,10,5 --jobs 3
-python3 search_trace.py --write pool=10,k=512,mid=1,seed=0 --n 4000 --out swe_blockprio_k512.jsonl
-cd ../../utils/placement_ab && python3 make_model_table.py ../../datasets/block-priority-trace/swe_blockprio_k512.jsonl \
-    ../../paper-figure/Figure3-request-safe/fit_times2_qwen3.6-tp4_k160.json signal_swe_blockprio_k512_b1024.json --block 1024 --drops-last
-```
-
-`--jobs` 别开太多：每个进程 1 GB 以上，本机 32 GB 开 10 个会把 swap 用满。
-
-要求所有模型（Qwen3-30B TP2、Qwen3.6 TP4，以及还跑不起来的 Qwen3.8-Flash-Next）在默认容量下用同一条 trace 都有收益。
-按 token 算的容量差很多：Qwen3-30B HBM 121 万 / DRAM 197 万，Qwen3.6 TP4 708 万 / 944 万（每 rank 每 token KV 10 KiB，
-Qwen3-30B 48 KiB）。所以 K 有上下限：
-
-- **下限（Qwen3.6 TP4）**：活跃 session 最新 prompt 之和要超过它的 DRAM，LRU 才读 SSD；轮转回放下 LRU 是断崖式的，pool 10
-  时 K 256 全从 DRAM 读，K 384 一半 SSD，K 512 全 SSD。Qwen3.6 TP2 加载几乎全被计算盖住，K 多大都只差约 2%。
-- **上限（Qwen3.8 估算）**：HBM 约 2700 块（FP8 权重 TP4 每卡约 45 GB 后剩的约 36 GB），每个持有的状态 3 块，K 640 时
-  状态就占 1920 块，exclusive 腾不出块、TTFT 涨几倍。
-- **Qwen3-30B 的收益随 K 变小**：LRU 从 K 160 起就 98% 从 SSD 读，变不了更差；DRAM 装得下活跃 prompt 的比例从 47%（K 160）
-  降到 14%（K 512），blockwise 从 DRAM 读的比例从 50% 降到 15%，收益从 −29% 降到 −13%。
-
-各策略持有的线性注意力状态相同（LRU 和 belady 一样按 trace 持有，见 `docs/kv-placement.md`「混合模型」），否则 LRU 压力
-一大就丢状态整段重算，差距是状态保留而不是放置。模拟（第 512 条以后，3488 条；TTFT ms，括号是 prefix 从 HBM / DRAM /
-SSD 的 %）：
-
-| | LRU | belady | inclusive-penalty | unblocking | blockwise |
-|---|---|---|---|---|---|
-| Qwen3-30B | 283.6（2/0/98） | −5.0% | −6.3% | −6.5% | −12.6%（7/15/78） |
-| Qwen3.6 TP4 | 166.1（0/0/100） | −21.5% | −22.9% | −33.7% | −32.6%（8/68/25） |
-
-Qwen3.6 TP4 的准入开销系数是 Qwen3-30B 上标定的；exclusive 与 inclusive 用同一组系数时 unblocking / blockwise 是 −28.1% /
-−28.2%（blockwise 对 belady / inclusive-penalty −8.6% / −6.9%）。Qwen3.8 按 Qwen3.6 TP4 的时间模型缩放（加载 ×1.28，稀疏注意力只看 2048，
-计算 ×1 或 ×2）估算 blockwise 对 LRU −25% / −16%，对 belady / inclusive-penalty 只约 −2%；它的 HBM 若实际不到约 2200 块，
-K 512 也会撑不住，得退到 pool 5、K 384。回放每臂约 40 分钟（Qwen3-30B）/ 21 分钟（Qwen3.6 TP4）。

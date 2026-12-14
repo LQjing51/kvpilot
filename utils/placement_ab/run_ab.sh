@@ -1,26 +1,9 @@
 #!/bin/bash
 # A/B one arm of the KVPilot placement experiment on a fresh 1P1D service.
-#   bash run_ab.sh <lru|belady|ca|cab|strata|stratat|stratak|incl|incp|excl|exclu|exclw|exclr|exclb|exclbb|exclbm|exclbmb|exclnd> <tracelab|swe|swe1to2b|swereq|swereqhbm|sweblock|sweblock160|sweblock512|swefile320|tlreq|toolagent|exp1swe|exp1tl|exp1swr|exp1tlr|exp1nsw|exp1ntl|exp3sw<K>|perreq> [tag]
-# Every arm replays the same trace (*_mooncake_interleaved.jsonl,
-# utils/trace_order; swe1to2b = swe_hbm1to2_budget220.jsonl; swereq / tlreq =
-# datasets/req-priority-trace/{swe,tracelab}_reqprio.jsonl; swereqhbm = swereq with
-# every signal HBM, signal_swe_reqprio_allhbm.json; sweblock =
-# datasets/block-priority-trace/swe_blockprio.jsonl, HBM 600 blocks by default;
-# sweblock160 = swe_blockprio_k160.jsonl, search_trace.py's pick for the default
-# HBM, the first 160 lines warm-up; sweblock512 = swe_blockprio_k512.jsonl, the same
-# pool 512 sessions at a time, the trace every model shares (Qwen3-30B, Qwen3.6 at
-# TP 4) at default capacities, the first 512 lines warm-up; swefile320 =
-# swe_fileorder_k320.jsonl, swe_full's sessions in file order, 320 at a time, the
-# first 320 lines warm-up; exp1swe / exp1tl (exp1swr / exp1tlr: the round with
-# sessions drawn at random) = Eval-EXP1's SWE and TraceLab
-# traces, paper-figure/Eval-EXP1/<name>.jsonl, shared by Qwen3-30B, Qwen3.6
-# and Qwen3.8 at TP 4; exp1nsw / exp1ntl = Eval-EXP1-new's SWE and TraceLab
-# traces, paper-figure/Eval-EXP1-new/exp1new_<swe|tracelab>.jsonl; exp3sw<K> =
-# Eval-EXP3's SWE trace with every session copied K times,
-# paper-figure/Eval-EXP3/exp3_swe_x<K>.jsonl; perreq = Eval-EXP3-perreq's
-# scripted requests, perreq.jsonl or, via AB_INPUT, perreq_ideal.jsonl) in file order, one
-# request in flight, with forced decode output, under the same HBM pool,
-# Mooncake DRAM size and SSD offload; only KVPILOT_PLACEMENT differs.
+#   bash run_ab.sh <lru|belady|ca|cab|strata|stratat|stratak|incl|incp|excl|exclu|exclw|exclr|exclb|exclbb|exclbm|exclbmb|exclnd> <tracelab|swe|swereq|sweblock160|tlreq|exp1nsw|exp1ntl|perreq> [tag]
+# exp1nsw / exp1ntl use the shared SWE / TraceLab inputs in experiments/common.
+# swereq / tlreq are the motivation traces; sweblock160 calibrates hybrid models.
+# perreq uses experiments/exclusive-storage/per-request. AB_INPUT can override the trace.
 #   lru         upstream HBM free queue (FIFO), Mooncake evicts whole chunk
 #               groups in access order; SSD write-through, SSD hits loaded
 #               through into DRAM.
@@ -33,7 +16,7 @@
 #               rank (default all the DRAM below the eviction watermark: the
 #               paper's C_mem, the watermark its threshold, the rest its buffer).
 #   cab         ca with the prefill side batching up to BATCH_MAX_SEQS (default
-#               32) requests (paper-figure/Eval-EXP1-batch).
+#               32) requests (backup/end-to-end/batch).
 #   strata      Strata (vllm kvpilot_strata): LRU placement, ca's prefetch with
 #               the prefetched chunks renewed in LRU order instead of kept,
 #               the prefill side batching up to STRATA_MAX_SEQS (default 32)
@@ -67,8 +50,8 @@
 #               the next turn safe) and is evicted by the expected TTFT its
 #               move down adds.
 #   exclbb      exclb with the prefill side batching up to BATCH_MAX_SEQS (default
-#               32) requests (paper-figure/Eval-EXP1-batch).
-#   exclbm      the ablation's (paper-figure/Eval-EXP-ablation): exclb with the
+#               32) requests (backup/end-to-end/batch).
+#   exclbm      the ablation's (experiments/ablation): exclb with the
 #               most HBM on the same target, no DRAM
 #               (KVPILOT_BLOCKWISE_LAYOUT=maxhbm).
 #   exclbmb     exclbm without reserve or lend: an admission waits for its
@@ -82,7 +65,7 @@
 # take tiers and penalties from the time model (KVPILOT_TIME_COEFFS_PATH,
 # default Figure3 fit_times2_swe.json) and the signal's suffix distribution.
 # The signal is the next turn's tier and [t_hbm, t_dram, t_ssd] from the
-# signal table signal_<trace>.json (make_req_table.py / toolagent_prep.py); with
+# signal table signal_<trace>.json (make_model_table.py / make_req_table.py); with
 # KVPILOT_ONLINE_PREDICT=1 it is predicted from the turn's tool calls instead.
 #   HBM_BLOCKS  prefill KV pool in vLLM blocks (512 tokens, Qwen3.6 1536 at
 #               TP 2, 1024 at TP 4); empty = what GPU_MEM_UTIL leaves
@@ -100,11 +83,11 @@
 #               stratak needs =cachedattention for CachedAttention's DRAM
 #               eviction, and cab with = isolates what that eviction is worth
 set -euo pipefail
-ARM=${1:?usage: run_ab.sh lru|belady|ca|cab|strata|stratat|stratak|incl|incp|excl|exclu|exclw|exclr|exclb|exclbb|exclbm|exclbmb|exclnd tracelab|swe|swe1to2b|swereq|swereqhbm|sweblock|sweblock160|sweblock512|swefile320|tlreq|toolagent|exp1swe|exp1tl|exp1swr|exp1tlr|exp1nsw|exp1ntl|exp3sw<K>|perreq [tag]}
-DS=${2:?usage: run_ab.sh lru|belady|ca|cab|strata|stratat|stratak|incl|incp|excl|exclu|exclw|exclr|exclb|exclbb|exclbm|exclbmb|exclnd tracelab|swe|swe1to2b|swereq|swereqhbm|sweblock|sweblock160|sweblock512|swefile320|tlreq|toolagent|exp1swe|exp1tl|exp1swr|exp1tlr|exp1nsw|exp1ntl|exp3sw<K>|perreq [tag]}
+ARM=${1:?usage: run_ab.sh lru|belady|ca|cab|strata|stratat|stratak|incl|incp|excl|exclu|exclw|exclr|exclb|exclbb|exclbm|exclbmb|exclnd tracelab|swe|swereq|sweblock160|tlreq|exp1nsw|exp1ntl|perreq [tag]}
+DS=${2:?usage: run_ab.sh lru|belady|ca|cab|strata|stratat|stratak|incl|incp|excl|exclu|exclw|exclr|exclb|exclbb|exclbm|exclbmb|exclnd tracelab|swe|swereq|sweblock160|tlreq|exp1nsw|exp1ntl|perreq [tag]}
 TAG=${3:-r1}
 case $ARM in lru|belady|ca|cab|strata|stratat|stratak|incl|incp|excl|exclu|exclw|exclr|exclb|exclbb|exclbm|exclbmb|exclnd) ;; *) echo "bad arm $ARM"; exit 1 ;; esac
-case $DS in tracelab|swe|swe1to2b|swereq|swereqhbm|sweblock|sweblock160|sweblock512|swefile320|tlreq|toolagent|exp1swe|exp1tl|exp1swr|exp1tlr|exp1nsw|exp1ntl|exp3sw[0-9]|perreq) ;; *) echo "bad dataset $DS"; exit 1 ;; esac
+case $DS in tracelab|swe|swereq|sweblock160|tlreq|exp1nsw|exp1ntl|perreq) ;; *) echo "bad dataset $DS"; exit 1 ;; esac
 
 # Repo root on the GPU machine (another checkout: ROOT=/root/q38).
 ROOT=${ROOT:-/root/kvpilot}
@@ -144,9 +127,6 @@ fi
 export PREFILL_COMPILATION_CONFIG=${PREFILL_COMPILATION_CONFIG-'{"cudagraph_capture_sizes":[64,128,256,512,1024]}'}
 export GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.9}
 
-# sweblock is built so HBM and DRAM stay full under blockwise with 600 HBM blocks
-# (gen_trace_capacity.py).
-[ "$DS" = sweblock ] && HBM_BLOCKS=${HBM_BLOCKS:-600}
 HBM_BLOCKS=${HBM_BLOCKS:-}
 DRAM_GIB=${DRAM_GIB:-100}
 export PREFILL_EXTRA_ARGS="${HBM_BLOCKS:+--num-gpu-blocks-override $HBM_BLOCKS} ${PREFILL_EXTRA_ARGS_MORE:-}"
@@ -160,36 +140,15 @@ D=$ROOT/datasets/agent-traces
 case $DS in
     tracelab) INPUT=$D/tracelab/tracelab_mooncake_interleaved.jsonl RESP=tracelab ;;
     swe) INPUT=$D/swe-smith-trajectories/swe_mooncake_interleaved.jsonl RESP=swe ;;
-    swe1to2b) INPUT=$D/swe-smith-trajectories/swe_hbm1to2_budget220.jsonl RESP=swe ;;
     swereq) INPUT=$ROOT/datasets/req-priority-trace/swe_reqprio.jsonl RESP=swe ;;
-    # Every request HBM safe (make_allhbm_table.py): HBM stays full of held blocks.
-    swereqhbm) INPUT=$ROOT/datasets/req-priority-trace/swe_reqprio.jsonl RESP=swe
-               TABLE=signal_swe_reqprio_allhbm.json ;;
-    sweblock) INPUT=$ROOT/datasets/block-priority-trace/swe_blockprio.jsonl RESP=swe ;;
     sweblock160) INPUT=$ROOT/datasets/block-priority-trace/swe_blockprio_k160.jsonl RESP=swe ;;
-    sweblock512) INPUT=$ROOT/datasets/block-priority-trace/swe_blockprio_k512.jsonl RESP=swe ;;
-    swefile320) INPUT=$ROOT/datasets/block-priority-trace/swe_fileorder_k320.jsonl RESP=swe ;;
     tlreq) INPUT=$ROOT/datasets/req-priority-trace/tracelab_reqprio.jsonl RESP=tracelab ;;
-    # First 4000 requests of the Mooncake toolagent trace, sessions and tiers
-    # from toolagent_prep.py; it has no tool labels, so offline table only.
-    toolagent) INPUT=$ROOT/datasets/mooncake-trace/toolagent_sessions.jsonl RESP=swe ;;
-    exp1swe) INPUT=$ROOT/paper-figure/Eval-EXP1/exp1_swe.jsonl RESP=swe
-             TABLE_DIR=$ROOT/paper-figure/Eval-EXP1 ;;
-    exp1tl) INPUT=$ROOT/paper-figure/Eval-EXP1/exp1_tracelab.jsonl RESP=tracelab
-            TABLE_DIR=$ROOT/paper-figure/Eval-EXP1 ;;
-    # Eval-EXP1 second round: sessions drawn at random instead of round-robin.
-    exp1swr) INPUT=$ROOT/paper-figure/Eval-EXP1/exp1_swe_rand.jsonl RESP=swe
-             TABLE_DIR=$ROOT/paper-figure/Eval-EXP1 ;;
-    exp1tlr) INPUT=$ROOT/paper-figure/Eval-EXP1/exp1_tl_rand.jsonl RESP=tracelab
-             TABLE_DIR=$ROOT/paper-figure/Eval-EXP1 ;;
-    exp1nsw) INPUT=$ROOT/paper-figure/Eval-EXP1-new/exp1new_swe.jsonl RESP=swe
-             TABLE_DIR=$ROOT/paper-figure/Eval-EXP1-new ;;
-    exp1ntl) INPUT=$ROOT/paper-figure/Eval-EXP1-new/exp1new_tracelab.jsonl RESP=tracelab
-             TABLE_DIR=$ROOT/paper-figure/Eval-EXP1-new ;;
-    exp3sw*) INPUT=$ROOT/paper-figure/Eval-EXP3/exp3_swe_x${DS#exp3sw}.jsonl RESP=swe
-             TABLE_DIR=$ROOT/paper-figure/Eval-EXP3 ;;
-    perreq) INPUT=$ROOT/paper-figure/Eval-EXP3-perreq/perreq.jsonl RESP=swe
-            TABLE_DIR=$ROOT/paper-figure/Eval-EXP3-perreq ;;
+    exp1nsw) INPUT=$ROOT/experiments/common/exp1new_swe.jsonl RESP=swe
+             TABLE_DIR=$ROOT/experiments/common ;;
+    exp1ntl) INPUT=$ROOT/experiments/common/exp1new_tracelab.jsonl RESP=tracelab
+             TABLE_DIR=$ROOT/experiments/common ;;
+    perreq) INPUT=$ROOT/experiments/exclusive-storage/per-request/perreq.jsonl RESP=swe
+            TABLE_DIR=$ROOT/experiments/exclusive-storage/per-request ;;
 esac
 # AB_INPUT: replay another file (e.g. the first lines of the trace, for a smoke
 # run); the signal table is still signal_<its basename>.json unless the dataset
@@ -216,7 +175,7 @@ case $ARM in
         if [ "$ARM" = stratak ]; then export KVPILOT_STRATA_KEEP=1; fi
         if [ "$ARM" = stratat ] || [ "$ARM" = stratak ]; then
             export KVPILOT_STRATA_TIERED=1
-            export KVPILOT_TIME_COEFFS_PATH=${KVPILOT_TIME_COEFFS_PATH:-$ROOT/paper-figure/Figure3-request-safe/$COEFFS_DEFAULT}
+            export KVPILOT_TIME_COEFFS_PATH=${KVPILOT_TIME_COEFFS_PATH:-$ROOT/experiments/motivation/storage-boundary/$COEFFS_DEFAULT}
         fi
         export KVPILOT_CA_PREFETCH_GIB=${KVPILOT_CA_PREFETCH_GIB:-$(awk -v g=$DRAM_GIB \
             -v w=${MOONCAKE_EVICTION_HIGH_WATERMARK:-0.9} 'BEGIN { printf "%.2f", g * w }')}
@@ -237,13 +196,13 @@ case $ARM in
     exclnd) export KVPILOT_PLACEMENT=exclusive-penalty-blockwise-unblocking-noevict ;;
 esac
 case $ARM in incl|incp|excl|exclu|exclw|exclr|exclb|exclbb|exclbm|exclbmb|exclnd)
-    export KVPILOT_TIME_COEFFS_PATH=${KVPILOT_TIME_COEFFS_PATH:-$ROOT/paper-figure/Figure3-request-safe/$COEFFS_DEFAULT} ;;
+    export KVPILOT_TIME_COEFFS_PATH=${KVPILOT_TIME_COEFFS_PATH:-$ROOT/experiments/motivation/storage-boundary/$COEFFS_DEFAULT} ;;
 esac
 export KVPILOT_ONLINE_PREDICT=${KVPILOT_ONLINE_PREDICT:-0}
 if [ "$ARM" != lru ] && [ "$ARM" != belady ] && [ "$ARM" != ca ] && [ "$ARM" != cab ] && [ "$ARM" != strata ] && [ "$ARM" != stratat ] && [ "$ARM" != stratak ]; then
     if [ "$KVPILOT_ONLINE_PREDICT" = 1 ]; then
-        export KVPILOT_TOOL_RESP_DISTRIBUTION_PATH=$ROOT/paper-figure/algorithm/resp_length_dist_$RESP.json
-        export KVPILOT_TIME_COEFFS_PATH=${KVPILOT_TIME_COEFFS_PATH:-$ROOT/paper-figure/Figure3-request-safe/$COEFFS_DEFAULT}
+        export KVPILOT_TOOL_RESP_DISTRIBUTION_PATH=$ROOT/utils/prediction/resp_length_dist_$RESP.json
+        export KVPILOT_TIME_COEFFS_PATH=${KVPILOT_TIME_COEFFS_PATH:-$ROOT/experiments/motivation/storage-boundary/$COEFFS_DEFAULT}
     else
         export KVPILOT_OFFLINE_TABLE=${AB_TABLE:-${TABLE_DIR:-$HERE}/${TABLE:-signal_$(basename "$INPUT" .jsonl)$TABLE_SUFFIX.json}}
         [ -f "$KVPILOT_OFFLINE_TABLE" ] || { echo "missing $KVPILOT_OFFLINE_TABLE"; exit 1; }

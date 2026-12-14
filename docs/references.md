@@ -15,7 +15,7 @@
 
 | 文档 | token | 内容 |
 |---|---|---|
-| 时间常数推导 | `QC2Vdtmcqo2Cpzxt1Khc2j9inab` | `a`/`b`/`c` 的来源与各模型取值。代码实现是 `utils/plot_context_time.py` |
+| 时间常数推导 | `QC2Vdtmcqo2Cpzxt1Khc2j9inab` | `a`/`b`/`c` 的来源与各模型取值。代码实现是 `backup/motivation/early-figures/plot_context_time.py` |
 | DRAM-safe eviction（离线版） | `LsN8dlfsLopfYVxuTOKcuZEWnTh` | 离线判据的设计 |
 | **在线 dram-safe 反馈** | `SnUXdzCJvoyczZxWTCec08nRnBc` | 该功能的**唯一**设计文档：判据、D→P 通道、P 侧重分层、forced_output、代码改动、dynamo 编译、验证。逻辑变更时**就地修订它**，不要新开文档或在末尾追加 |
 | Agent trace 处理链路 | `TZ9vdJ8KLo49OVx7cDoc6ClinKc` | SWE-smith 与 TraceLab 两条链路的预处理、四阶段实例、回放 token 映射、在线判据接入 |

@@ -1,8 +1,8 @@
-"""make_synth.py's structure (warm / keep / hide sessions, a fixed cycle of
+"""A session mix (warm / keep / hide sessions, a fixed cycle of
 turns, round robin within a kind) filled with one dataset's real sessions,
 picked by their growth per turn inside a prompt-length window. Only the order
 is made up. A kind the dataset has too few sessions of is filled with
-make_synth-style sessions (`--<kind>-src synth`).
+synthetic sessions (`--<kind>-src synth`).
 
 `--dataset` picks each kind's defaults (cycle warm:keep:hide):
 
@@ -35,10 +35,13 @@ import itertools
 import json
 import random
 from collections import defaultdict
+from pathlib import Path
+
+DATA = Path(__file__).resolve().parents[1] / "agent-traces"
 
 SRC = {
-    "swe": "/Users/liqijing/Desktop/code/kvpilot/datasets/agent-traces/swe-smith-trajectories/swe_full.jsonl",
-    "tl": "/Users/liqijing/Desktop/code/kvpilot/datasets/agent-traces/tracelab/tracelab_all.jsonl",
+    "swe": DATA / "swe-smith-trajectories/swe_full.jsonl",
+    "tl": DATA / "tracelab/tracelab_all.jsonl",
 }
 TESTS = {"small": lambda g: g <= 512, "mid": lambda g: 2048 < g <= 5120}
 KINDS = ("warm", "keep", "hide", "dram")
@@ -78,7 +81,7 @@ def rows(src, keep):
 
 
 def synth_sessions(spec, output, rng, nid):
-    """Endless make_synth-style sessions: `prefix` plus up to 3K tokens, then
+    """Endless synthetic sessions: `prefix` plus up to 3K tokens, then
     `suffix` more each turn (and the previous output), `turns` turns."""
     prefix, suffix, turns = map(int, spec.split(","))
     while True:

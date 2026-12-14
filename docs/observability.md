@@ -145,7 +145,7 @@ CPU 不阻塞，它看不到 GPU 侧的等待；SSD 路径它把被计算掩盖�
 
 **放开 batch 的臂（strata、exclbb，见 kv-placement.md）要去重**：同一步合并成一次加载的请求，
 LMCache 的 `KVPilot load req=A+B+C ...` 行把它们的 id 用 `+` 连在一起，按这一行分组、每组只数一次，
-就得到系统总量。`paper-figure/Eval-EXP1-batch/exposed_load.py <prefill-0.log[.gz]>` 做这件事，顺带打印
+就得到系统总量。`utils/placement_ab/exposed_load.py <prefill-0.log[.gz]>` 做这件事，顺带打印
 命中分布。SWE Qwen3-30B RPM 300：KVPilot batch=1 两种算法都是 5.79 s（去重对一次一条的臂没有副作用），
 KVPilot 开 batch 7.81 → 5.31 s，strata 45.73 → 35.91 s。去重后只有**总量**准确：几个请求确实在同时等
 同一批数据，摊回单个请求没有意义，要按请求的 breakdown 得让 scheduler 按步记一行。命中（`prompt` /
@@ -176,7 +176,7 @@ KVPilot prefill req=<id> line=<req_line> prompt=N new=N hit=N dram=N
 是 prefill 结束的墙钟时间，减去客户端发送时间就是 prefill 结束时的 TTFT。
 
 2026-11-08 之前的日志在 `e2e` 后面还有 `stall=X.XXXms (P%)`；`utils/placement_ab/analyze.py`
-两种格式都认。`utils/` 和 `paper-figure/` 下多个脚本按正则解析这一行，改字段名或顺序要同步改
+两种格式都认。`utils/` 和 `experiments/` 下多个脚本按正则解析这一行，改字段名或顺序要同步改
 它们。
 
 ## C++ loader 下 gpu_stall 就是 e2e delay（2026-11-08）
@@ -186,7 +186,7 @@ KVPilot prefill req=<id> line=<req_line> prompt=N new=N hit=N dram=N
 逐层 fetch 路径下 fetch 在 LMCache 事件循环线程上和 forward 线程抢 GIL，约一半代价落在窗口外，
 gpu_stall 不成立。
 
-**测法**（`utils/ssd_load_check`，`make_trace.py 64,256,1024,4096`）：prefix 4K–64K × suffix
+**测法**（`tests/ssd_load_check`，`make_trace.py 64,256,1024,4096`）：prefix 4K–64K × suffix
 64/256/1K/4K × 3 次，1P2D、TP=2、`-p 1`、start 全 enqueue。同一 prefix 的 warm 只发 prefix；`[1]` HBM /
 `[2]` DRAM / `[4]` SSD 三个测试各用一份**不同的、长度相同的 suffix hash**，`cache_use_max_tokens =
 prefix`，三个测试都算并写自己的 suffix（日志里各有一行 `Stored`）。delay = `[2]` / `[4]` 的 e2e −

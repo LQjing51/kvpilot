@@ -15,7 +15,7 @@ mooncake_trace_replay numbers request ids. Per line:
                session, null when the session ends there: the signal's tier
     next_time  that next turn's measured prefill e2e [t1, t2, t4] (ms) with
                its prefix in HBM / DRAM / SSD: the signal's time The raw dir is the
-request-safe run (under paper-figure/Figure3-request-safe) whose numbering
+request-safe run (under experiments/motivation/storage-boundary) whose numbering
 the trace's src_line follows.
 """
 import json

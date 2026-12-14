@@ -127,7 +127,7 @@ def shortfall(name: str) -> str:
     return mode
 
 
-# The ablation (paper-figure/Eval-EXP-ablation) takes exclusive-penalty-
+# The ablation (experiments/ablation) takes exclusive-penalty-
 # blockwise-unblocking apart:
 #   KVPILOT_BLOCKWISE_LAYOUT  minhbm (kvpilot_blockwise.place, default) or
 #                             maxhbm (kvpilot_blockwise.place_maxhbm: the most

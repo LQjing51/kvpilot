@@ -53,7 +53,7 @@ preload 另一个 prefill 引擎上同 rank 的 segment。本 worker 的 segment
 任何有空间的 segment（master 不区分 rank），落到别的 rank 的 segment 时 lookup 抛
 `Mooncake shared-memory replica was not preloaded or rewritten`，整次按 0 命中，还常伴随
 `Timeout occurred for rank N`（这一条请求多出 1–2 s）。64 GiB / TP worker 下写入集中的 trace 会触发
-（`paper-figure/toolagent-turn5plus-tier-safe-per-request` 的 dram 轮 336 / 2105 行、
+（`experiments/toolagent-turn5plus-tier-safe-per-request` 的 dram 轮 336 / 2105 行、
 `prefix-suffix-compute-vs-load-dram-ssd` 第 2 遍 35 / 90 条，这两份数据都是改之前跑的），正常节奏的 turn5plus
 回放一次都没出现。现在每个 worker preload 本机所有 prefill worker 的 segment（`_preload_shared_memory_peers`），
 日志 `shared_memory_preload_ready ... peers=3`（2P × TP2）。刚写入就被淘汰、写入未完成时来读
@@ -133,7 +133,7 @@ belady 第一次 TP0/2/3 慢、TTFT 比 LRU 只快 1.5 ms，重跑四个 rank �
 服务里 4 次有慢 rank；绑了以后 6 次、24 个 rank 一个都没有，各组 TTFT 也普遍快 4–11 ms（DRAM 加载也少了跨 socket）。
 TP 2（GPU 0–3）上没出现过。
 查法：`KVPilot load req=... ssd=N first=...ms` 按 rank（日志前缀 `Worker_TPx`）算 first / (N / KV 层数)，
-`paper-figure/Eval-EXP1/summarize.py` 的「SSD first layer p90」一列也会跟着变大。
+`backup/end-to-end/initial/summarize.py` 的「SSD first layer p90」一列也会跟着变大。
 
 **`pkill -f <pattern>` 会杀掉执行它的 ssh 自己**：`ssh host 'pkill -f run_check.sh; ...'` 的命令行里就有这个模式，
 后面的命令不会执行。按 PID 杀。
@@ -141,7 +141,7 @@ TP 2（GPU 0–3）上没出现过。
 **批量跑实验时，每组服务要单独成进程组**：dynamo 的启动脚本（`launch_utils.sh` 的 `wait_any_exit`）在任一 worker
 退出时 `kill -TERM 0`，信号发给整个进程组。外层队列脚本若和服务同组（例如 `setsid nohup bash run_all.sh` 让它当了
 组长），一组的 P 挂掉就连带杀掉队列和后面所有组，回放进程成了孤儿自己跑完，日志里看不到任何报错行。每组用
-`setsid -w bash run_ab.sh ...` 起（`paper-figure/Eval-EXP1-new/run_exp1new.sh`；2026-11-25 第一次开跑时踩到）。
+`setsid -w bash run_ab.sh ...` 起（`experiments/common/run_exp1new.sh`；2026-11-25 第一次开跑时踩到）。
 
 **`scp` 到 Taiji-GPU 不通**（`Connection closed`），用 `base64 | ssh ... base64 -d`。
 
@@ -208,7 +208,7 @@ SSD 直接读进 GPU、不写回 DRAM，紧接着的 `[2]` 只拿到一个 chunk
 （上一条的 `leading_dram_tokens`，以及 store 判重要求 DRAM 副本、put 前删 SSD 元数据、
 last prefill 不再 `skip_save`）改的是所有请求的 save 路径，被计时的请求也背上了关键路径
 上的查询，2026-11-05 全部撤回。现在每行用全新 hash 的 prefix，只取 trace 的长度
-（`paper-figure/Figure3-request-safe/make_trace.py`）。
+（`experiments/motivation/storage-boundary/make_trace.py`）。
 
 **比几毫秒的开销，要在同一个服务里对照**。2026-11-10 写回诊断：同一个 trace（32K prefix 只从 SSD 读）
 起两次服务、都不写回，这个请求的 e2e 中位数 263.1 对 269.5 ms、`gpu_stall` 也差约 6 ms（e2e − `gpu_stall` 只差
